@@ -312,7 +312,7 @@ class SSLContext(_ssl.SSLContext):
         if cadata:
             if isinstance(cadata, str):
                 cadata = cadata.encode("ascii")
-            cert = x509.load_der_x509_certificate(cadata) # type: ignore
+            cert = x509.load_der_x509_certificate(cadata)  # type: ignore
             self._castore_builder.add_certificate(cert)
 
     def load_default_certs(
