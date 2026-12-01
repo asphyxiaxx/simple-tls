@@ -307,15 +307,12 @@ class SSLContext(_ssl.SSLContext):
         capath: StrOrBytesPath | None = None,
         cadata: str | ReadableBuffer | None = None,
     ) -> None:
-        if isinstance(cadata, str):
-            cadata = cadata.encode("ascii")
-
         self._castore_builder.load_locations(cafile, capath)
 
         if cadata:
-            if not isinstance(cadata, bytes):
-                cadata = bytes(cadata)
-            cert = x509.load_der_x509_certificate(cadata)
+            if isinstance(cadata, str):
+                cadata = cadata.encode("ascii")
+            cert = x509.load_der_x509_certificate(cadata) # type: ignore
             self._castore_builder.add_certificate(cert)
 
     def load_default_certs(
@@ -323,11 +320,9 @@ class SSLContext(_ssl.SSLContext):
     ) -> None:
         if not isinstance(purpose, _ssl._ASN1Object):
             raise TypeError(purpose)
-
         if sys.platform == "win32":
             for storename in self._windows_cert_stores:
                 self._load_windows_store_certs(storename, purpose)
-
         self.set_default_verify_paths()
 
     def set_default_verify_paths(self) -> None:
