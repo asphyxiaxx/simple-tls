@@ -238,6 +238,7 @@ class TLSHandshakeServer(TLSHandshake):
         # Temporary State
         self._state = ServerState.START_ACCEPT
         self._extensions_recv: set[int] = set()
+        self._server_version: int | None = None
         self._npn_expected: bool = False
         self._ticket_expected: bool = False
         self._certificate_requested: bool = False
@@ -365,12 +366,9 @@ class TLSHandshakeServer(TLSHandshake):
 
         self._server_random = get_random_bytes(32)
         self._client_random = client_hello.random
-        self._client_version = client_hello.version
 
-        if not TLSVersion.TLSv1 <= self._client_version <= TLSVersion.TLSv1_2:
-            raise AlertIllegalParameter(
-                "received unsupported protocol version"
-            )
+        if not TLSVersion.TLSv1 <= client_hello.version <= TLSVersion.TLSv1_2:
+            raise AlertProtocolVersion("received unsupported protocol version")
 
         extensions = client_hello.extensions
 
@@ -383,11 +381,11 @@ class TLSHandshakeServer(TLSHandshake):
             peer_supported_versions = tuple(supported_vers_ext.data)
             client_versions = peer_supported_versions
         else:
-            if self._client_version < self._minimum_version:
+            if client_hello.version < self._minimum_version:
                 raise AlertProtocolVersion("no supported protocol version")
             peer_supported_versions = None
             client_versions = tuple(
-                range(self._client_version, self._minimum_version - 1, -1)
+                range(client_hello.version, self._minimum_version - 1, -1)
             )
 
         version = negotiate(
@@ -396,6 +394,7 @@ class TLSHandshakeServer(TLSHandshake):
             AlertProtocolVersion("no supported protocol version"),
         )
         self._version = version
+        self._server_version = min(TLSVersion.TLSv1_2, version)
 
         if (
             version < self._maximum_version
@@ -644,11 +643,11 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.OK
 
     def _do_send_server_hello(self) -> Status:
-        assert self._client_version is not None
+        assert self._server_version is not None
         assert self._cipher_suite is not None
 
         server_hello = ServerHello(
-            version=self._client_version,
+            version=self._server_version,
             random=self._server_random,
             session_id=self._session_id,
             cipher_suite=self._cipher_suite.id,
@@ -1250,7 +1249,7 @@ class TLSHandshakeServer(TLSHandshake):
 
     def _do_send_hello_retry_request_tls13(self) -> Status:
         assert self._version is not None
-        assert self._client_version is not None
+        assert self._server_version is not None
         assert self._cipher_suite is not None
 
         extensions = Extensions()
@@ -1273,7 +1272,7 @@ class TLSHandshakeServer(TLSHandshake):
             )
 
         hrr = ServerHello(
-            version=self._client_version,
+            version=self._server_version,
             random=TLS13_HRR_SENTINEL,
             session_id=self._session_id,
             cipher_suite=self._cipher_suite.id,
@@ -1303,7 +1302,7 @@ class TLSHandshakeServer(TLSHandshake):
             return Status.READ_HANDSHAKE
 
         assert self._version is not None
-        assert self._client_version is not None
+        assert self._server_version is not None
         assert self._cipher_suite is not None
         assert self._key_schedule is not None
 
@@ -1361,7 +1360,7 @@ class TLSHandshakeServer(TLSHandshake):
 
         supported_vers_ext = extensions.get(SupportedVersionsClientExtension)
         if (
-            client_hello.version != self._client_version
+            client_hello.version != self._server_version
             or supported_vers_ext is None
             or self._version not in supported_vers_ext.data
         ):
@@ -1444,7 +1443,7 @@ class TLSHandshakeServer(TLSHandshake):
 
     def _do_send_server_hello_tls13(self) -> Status:
         assert self._version is not None
-        assert self._client_version is not None
+        assert self._server_version is not None
         assert self._cipher_suite is not None
         assert self._key_schedule is not None
         assert self._session is not None
@@ -1477,7 +1476,7 @@ class TLSHandshakeServer(TLSHandshake):
             shared_secret = None
 
         server_hello = ServerHello(
-            version=self._client_version,
+            version=self._server_version,
             random=self._server_random,
             session_id=self._session_id,
             cipher_suite=self._cipher_suite.id,

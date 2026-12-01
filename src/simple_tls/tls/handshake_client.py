@@ -220,6 +220,7 @@ class TLSHandshakeClient(TLSHandshake):
         # Temporary State
         self._state = ClientState.START_CONNECT
         self._extensions_sent: set[int] = set()
+        self._client_version: int | None = None
         self._session_ticket: bytes | None = None
         self._ech_context: ECHContext | None = None
         self._ech_client_outer: ECHClientExtension | None = None

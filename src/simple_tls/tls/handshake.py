@@ -339,7 +339,6 @@ class TLSHandshake:
         self._server_name: bytes | None = None
         self._version: int | None = None
         self._is_early_version: bool = False
-        self._client_version: int | None = None
         self._session: TLSSession | None = None
         self._session_established: bool = False
         self._session_reused: bool = False
