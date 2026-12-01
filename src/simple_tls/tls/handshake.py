@@ -421,10 +421,6 @@ class TLSHandshake:
         return self._is_early_version
 
     @property
-    def in_early_data(self) -> bool:
-        return self._in_early_data
-
-    @property
     def skip_early_data(self) -> bool:
         """instructs the record layer to discard unexpected early data messages
         when 0-RTT is rejected"""
@@ -504,25 +500,17 @@ class TLSHandshake:
 
     def get_peer_cert_chain(self) -> list[x509.Certificate]:
         session = self._session
-        chain: list[x509.Certificate] = []
-        if session is not None:
-            if session.peer_cert is not None:
-                chain.append(session.peer_cert)
-            if session.peer_chain is not None:
-                assert session.peer_cert is not None
-                chain.extend(session.peer_chain)
-        return chain
+        if session is not None and session.peer_cert is not None:
+            assert session.peer_chain is not None
+            return [session.peer_cert, *session.peer_chain]
+        return []
 
     def get_verified_chain(self) -> list[x509.Certificate]:
         session = self._session
-        chain: list[x509.Certificate] = []
-        if session is not None:
-            if session.verified_peer_cert is not None:
-                chain.append(session.verified_peer_cert)
-            if session.verified_peer_chain is not None:
-                assert session.verified_peer_cert is not None
-                chain.extend(session.verified_peer_chain)
-        return chain
+        if session is not None and session.verified_peer_cert is not None:
+            assert session.verified_peer_chain is not None
+            return [session.verified_peer_cert, *session.verified_peer_chain]
+        return []
 
     def do_handshake(self) -> Status:
         if self._error:
@@ -625,38 +613,6 @@ class TLSHandshake:
         # print(f"TLS {self.state} -> {state}")
         self._state = state
 
-    def _setup_traffic(self, direction: Direction) -> None:
-        if direction == Direction.READ:
-            traffic = self._read_traffic
-        else:
-            traffic = self._write_traffic
-
-        assert traffic is not None
-
-        self.setup_traffic_cb(direction, Epoch.APPLICATION_DATA, traffic)
-
-    def _setup_traffic_tls13(self, direction: Direction, epoch: Epoch) -> None:
-        if direction == Direction.READ:
-            secret = self._dec_secret.get(epoch, None)
-        else:
-            secret = self._enc_secret.get(epoch, None)
-
-        if secret is not None:
-            assert self._version is not None
-            assert self._cipher_suite is not None
-
-            traffic = TrafficContext(
-                version=self._version,
-                cipher_suite=self._cipher_suite,
-                client_random=self._client_random,
-                server_random=self._server_random,
-                secret=secret,
-            )
-        else:
-            traffic = None
-
-        self.setup_traffic_cb(direction, epoch, traffic)
-
     def _derive_secret(
         self,
         premaster_secret: bytes,
@@ -712,7 +668,7 @@ class TLSHandshake:
             algorithm=algorithm,
         )
 
-    def _derive_key(self, secret: bytes) -> None:
+    def _setup_key(self, secret: bytes) -> None:
         assert self._version is not None
         assert self._cipher_suite is not None
 
@@ -787,7 +743,17 @@ class TLSHandshake:
             encrypt_then_mac=encrypt_then_mac,
         )
 
-    def _derive_secret_tls13(
+    def _setup_traffic(self, direction: Direction) -> None:
+        if direction == Direction.READ:
+            traffic = self._read_traffic
+        else:
+            traffic = self._write_traffic
+
+        assert traffic is not None
+
+        self.setup_traffic_cb(direction, Epoch.APPLICATION_DATA, traffic)
+
+    def _setup_secret_tls13(
         self,
         direction: Direction,
         epoch: Epoch,
@@ -802,7 +768,7 @@ class TLSHandshake:
         else:
             self._dec_secret[epoch] = secret
 
-    def _derive_upd_secret_tls13(self, direction: Direction) -> None:
+    def _setup_upd_secret_tls13(self, direction: Direction) -> None:
         assert self._key_schedule is not None
 
         epoch = Epoch.APPLICATION_DATA
@@ -817,6 +783,28 @@ class TLSHandshake:
             self._dec_secret[epoch] = new_secret
 
         self._setup_traffic_tls13(direction, epoch)
+
+    def _setup_traffic_tls13(self, direction: Direction, epoch: Epoch) -> None:
+        if direction == Direction.READ:
+            secret = self._dec_secret.get(epoch, None)
+        else:
+            secret = self._enc_secret.get(epoch, None)
+
+        if secret is not None:
+            assert self._version is not None
+            assert self._cipher_suite is not None
+
+            traffic = TrafficContext(
+                version=self._version,
+                cipher_suite=self._cipher_suite,
+                client_random=self._client_random,
+                server_random=self._server_random,
+                secret=secret,
+            )
+        else:
+            traffic = None
+
+        self.setup_traffic_cb(direction, epoch, traffic)
 
     def _write_key_update(self, message_type: int) -> None:
         assert self._version is not None
@@ -931,7 +919,7 @@ class TLSHandshake:
         raise AlertHandshakeFailure("recevied unsupported public key type")
 
     @staticmethod
-    def _sigalgs_for_pubkey(
+    def _get_pubkey_sigalgs(
         version: int,
         public_key: BasePublicKey,
         public_key_oid: x509.ObjectIdentifier,
@@ -1022,7 +1010,7 @@ class TLSHandshake:
     ) -> int:
         assert version <= TLSVersion.TLSv1_1
 
-        default_verify_alg, _ = cls._sigalgs_for_pubkey(
+        default_verify_alg, _ = cls._get_pubkey_sigalgs(
             version=version,
             public_key=public_key,
             public_key_oid=public_key_oid,
@@ -1042,7 +1030,7 @@ class TLSHandshake:
     ) -> None:
         assert version >= TLSVersion.TLSv1_2
 
-        _, valid_sigalgs = cls._sigalgs_for_pubkey(
+        _, valid_sigalgs = cls._get_pubkey_sigalgs(
             version=version,
             public_key=public_key,
             public_key_oid=public_key_oid,

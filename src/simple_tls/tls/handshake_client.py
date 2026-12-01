@@ -452,7 +452,7 @@ class TLSHandshakeClient(TLSHandshake):
         else:
             transcript = self._transcript
 
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.WRITE,
             epoch=Epoch.ZERO_RTT,
             label=b"c e traffic",
@@ -615,7 +615,7 @@ class TLSHandshakeClient(TLSHandshake):
                         "non EMS Session resumed with EMS extension"
                     )
 
-            self._derive_key(session.secret)
+            self._setup_key(session.secret)
 
         self.message_cb(Direction.READ, server_hello)
         self._next_handshake()
@@ -847,7 +847,7 @@ class TLSHandshakeClient(TLSHandshake):
                 raise AlertInternalError(str(exc)) from None
 
             cert_type = self._get_pubkey_cert_type(public_key)
-            default_sigalg, supported_sigalgs = self._sigalgs_for_pubkey(
+            default_sigalg, supported_sigalgs = self._get_pubkey_sigalgs(
                 version=version,
                 public_key=public_key,
                 public_key_oid=x509_cert.public_key_algorithm_oid,
@@ -949,7 +949,7 @@ class TLSHandshakeClient(TLSHandshake):
         session.secret = self._derive_secret(
             premaster_secret, label, transcript
         )
-        self._derive_key(session.secret)
+        self._setup_key(session.secret)
 
         self._set_state(ClientState.SEND_CLIENT_CERTIFICATE_VERIFY)
         return Status.OK
@@ -1346,13 +1346,13 @@ class TLSHandshakeClient(TLSHandshake):
         self.message_cb(Direction.READ, server_hello)
         self._next_handshake()
 
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.READ,
             epoch=Epoch.HANDSHAKE,
             label=b"s hs traffic",
             transcript=self._transcript,
         )
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.WRITE,
             epoch=Epoch.HANDSHAKE,
             label=b"c hs traffic",
@@ -1529,13 +1529,13 @@ class TLSHandshakeClient(TLSHandshake):
 
         self._key_schedule.extract(None)
 
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.READ,
             epoch=Epoch.APPLICATION_DATA,
             label=b"s ap traffic",
             transcript=self._transcript,
         )
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.WRITE,
             epoch=Epoch.APPLICATION_DATA,
             label=b"c ap traffic",
@@ -1654,7 +1654,7 @@ class TLSHandshakeClient(TLSHandshake):
         return Status.PACK_FLIGHT
 
     def _do_complete_update_traffic(self) -> Status:
-        self._derive_upd_secret_tls13(Direction.WRITE)
+        self._setup_upd_secret_tls13(Direction.WRITE)
         self._set_state(ClientState.DONE)
         return Status.OK
 
@@ -1742,7 +1742,7 @@ class TLSHandshakeClient(TLSHandshake):
             self.message_cb(Direction.READ, key_update)
             self._next_handshake(update_hash=False)
 
-            self._derive_upd_secret_tls13(Direction.READ)
+            self._setup_upd_secret_tls13(Direction.READ)
 
             if message_type == KeyUpdateMessageType.UPDATE_REQUESTED:
                 self._write_key_update(
@@ -2397,7 +2397,7 @@ class TLSHandshakeClient(TLSHandshake):
             except (ValueError, TypeError) as exc:
                 raise AlertInternalError(str(exc)) from None
 
-            _, supported_sigalgs = self._sigalgs_for_pubkey(
+            _, supported_sigalgs = self._get_pubkey_sigalgs(
                 version=self._version,
                 public_key=public_key,
                 public_key_oid=x509_cert.public_key_algorithm_oid,

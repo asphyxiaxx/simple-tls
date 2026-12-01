@@ -555,7 +555,7 @@ class TLSHandshakeServer(TLSHandshake):
             assert x509_cert is not None
             assert public_key is not None
 
-            default_sigalg, supported_sigalgs = self._sigalgs_for_pubkey(
+            default_sigalg, supported_sigalgs = self._get_pubkey_sigalgs(
                 version=version,
                 public_key=public_key,
                 public_key_oid=x509_cert.public_key_algorithm_oid,
@@ -613,7 +613,7 @@ class TLSHandshakeServer(TLSHandshake):
             self._session_reused = True
             self._ticket_expected = False
             self._session_id = client_hello.session_id
-            self._derive_key(session.secret)
+            self._setup_key(session.secret)
         else:
             self._session_reused = False
             self._ticket_expected = (
@@ -909,7 +909,7 @@ class TLSHandshakeServer(TLSHandshake):
         session.secret = self._derive_secret(
             premaster_secret, label, transcript
         )
-        self._derive_key(session.secret)
+        self._setup_key(session.secret)
 
         self._set_state(ServerState.READ_CLIENT_CERTIFICATE_VERIFY)
         return Status.OK
@@ -1142,7 +1142,7 @@ class TLSHandshakeServer(TLSHandshake):
             except (ValueError, TypeError) as exc:
                 raise AlertInternalError(str(exc)) from None
 
-            _, supported_sigalgs = self._sigalgs_for_pubkey(
+            _, supported_sigalgs = self._get_pubkey_sigalgs(
                 version=version,
                 public_key=public_key,
                 public_key_oid=x509_cert.public_key_algorithm_oid,
@@ -1255,7 +1255,7 @@ class TLSHandshakeServer(TLSHandshake):
                     new_session.peer_alps = session.peer_alps
 
                 # Install the 0-RTT decryption key
-                self._derive_secret_tls13(
+                self._setup_secret_tls13(
                     direction=Direction.READ,
                     epoch=Epoch.ZERO_RTT,
                     label=b"c e traffic",
@@ -1516,13 +1516,13 @@ class TLSHandshakeServer(TLSHandshake):
         self._add_message(server_hello)
 
         self._key_schedule.extract(shared_secret)
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.WRITE,
             epoch=Epoch.HANDSHAKE,
             label=b"s hs traffic",
             transcript=self._transcript,
         )
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.READ,
             epoch=Epoch.HANDSHAKE,
             label=b"c hs traffic",
@@ -1641,13 +1641,13 @@ class TLSHandshakeServer(TLSHandshake):
         self._add_message(finished)
 
         self._key_schedule.extract(None)
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.WRITE,
             epoch=Epoch.APPLICATION_DATA,
             label=b"s ap traffic",
             transcript=self._transcript,
         )
-        self._derive_secret_tls13(
+        self._setup_secret_tls13(
             direction=Direction.READ,
             epoch=Epoch.APPLICATION_DATA,
             label=b"c ap traffic",
@@ -1877,7 +1877,7 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.PACK_FLIGHT
 
     def _do_complete_update_traffic(self) -> Status:
-        self._derive_upd_secret_tls13(Direction.WRITE)
+        self._setup_upd_secret_tls13(Direction.WRITE)
         self._set_state(ServerState.DONE)
         return Status.OK
 
@@ -1902,7 +1902,7 @@ class TLSHandshakeServer(TLSHandshake):
             self.message_cb(Direction.READ, key_update)
             self._next_handshake(update_hash=False)
 
-            self._derive_upd_secret_tls13(Direction.READ)
+            self._setup_upd_secret_tls13(Direction.READ)
 
             if message_type == KeyUpdateMessageType.UPDATE_REQUESTED:
                 self._write_key_update(
