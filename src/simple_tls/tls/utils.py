@@ -59,7 +59,7 @@ def utcnow() -> datetime:
 @overload
 def negotiate(
     supported: Iterable[_T],
-    offered: Iterable[Any] | None,
+    offered: Container[_T] | None,
     exception: None = None,
 ) -> _T | None: ...
 
@@ -67,14 +67,14 @@ def negotiate(
 @overload
 def negotiate(
     supported: Iterable[_T],
-    offered: Iterable[Any] | None,
+    offered: Container[_T] | None,
     exception: Exception = ...,
 ) -> _T: ...
 
 
 def negotiate(
     supported: Iterable[_T],
-    offered: Iterable[Any] | None,
+    offered: Container[_T] | None,
     exception: Exception | None = None,
 ) -> _T | None:
     if offered is not None:
@@ -101,10 +101,6 @@ def ip_address(server_name: Buffer) -> IPAddress | None:
         return ipaddress.ip_address(server_name_str)
     except ValueError:
         return None
-
-
-def filter(items: Iterable[_T], valid_items: Container[_T]) -> tuple[_T, ...]:
-    return tuple(i for i in items if i in valid_items)
 
 
 def version_from_wire(protocol: Protocol, version: int) -> int:

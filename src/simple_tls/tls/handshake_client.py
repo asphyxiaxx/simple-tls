@@ -1767,21 +1767,20 @@ class TLSHandshakeClient(TLSHandshake):
             cipher_suites=self._get_cipher_suites(),
             compression_methods=self._compresion_methods,
         )
-        header_len = len(client_hello.to_bytes())
-
-        if self._ech_context is not None:
-            hello_type = ClientHelloType.OUTER
-        else:
-            hello_type = ClientHelloType.UNENCRYPTED
-
         client_hello.extensions = self._get_extensions(
-            hello_type, header_len, is_hrr
+            hello_type=(
+                ClientHelloType.UNENCRYPTED
+                if self._ech_context is None
+                else ClientHelloType.OUTER
+            ),
+            header_len=len(client_hello.to_bytes()),
+            is_hrr=is_hrr,
         )
-
         if self._pre_shared_keys:
-            transcript = self._transcript.copy()
             self._update_binders(
-                self._pre_shared_keys, transcript, client_hello
+                pre_shared_keys=self._pre_shared_keys,
+                transcript=self._transcript.copy(),
+                client_hello=client_hello,
             )
 
         return client_hello
@@ -1926,7 +1925,7 @@ class TLSHandshakeClient(TLSHandshake):
         header_len: int,
         is_hrr: bool,
     ) -> Extensions:
-        extensions = self._get_extensions_internal(hello_type, is_hrr)
+        extensions = self._construct_extensions(hello_type, is_hrr)
         if len(extensions) > 0:
             last_was_empty = len(extensions.raw[-1][1]) == 0
         else:
@@ -1996,7 +1995,7 @@ class TLSHandshakeClient(TLSHandshake):
 
         return extensions
 
-    def _get_extensions_internal(
+    def _construct_extensions(
         self,
         hello_type: ClientHelloType,
         is_hrr: bool,

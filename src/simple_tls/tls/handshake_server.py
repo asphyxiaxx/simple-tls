@@ -91,7 +91,6 @@ from simple_tls.tls.extensions import (
     EarlyDataExtension,
     EarlyDataServerExtension,
     ECHClientExtension,
-    ECHConfig,
     ECHHRRExtension,
     ECHOuterExtension,
     ECHServerExtension,
@@ -114,6 +113,7 @@ from simple_tls.tls.extensions import (
     SessionTicketExtension,
     SignatureAlgorithmsExtension,
     SNIClientExtension,
+    SNIServerExtension,
     SupportedGroupsClientExtension,
     SupportedVersionsClientExtension,
     SupportedVersionsServerExtension,
@@ -198,8 +198,15 @@ class HandshakeContext:
     alpn_protocol: bytes | None = None
     """Set the ALPN protocol for this connection"""
 
+    ack_server_name: bool = True
+    """Whether to send an empty `server_name` extension.
+
+    True: send empty `server_name` extension when client offered `server_name`.
+    False: omit empty `server_name` extension.
+    """
+
     alert_description: int | None = None
-    """"""
+    """TLS alert description code to abort the handshake with."""
 
 
 class TLSHandshakeServer(TLSHandshake):
@@ -239,6 +246,7 @@ class TLSHandshakeServer(TLSHandshake):
         self._key_exchange: BaseKeyExchange | None = None
         self._ech_context: ECHContext | None = None
         self._public_server_name: bytes | None = None
+        self._ack_server_name: bool = False
 
         # Peer item
         self._peer_cipher_suites: tuple[int, ...] | None = None
@@ -367,22 +375,24 @@ class TLSHandshakeServer(TLSHandshake):
         extensions = client_hello.extensions
 
         # Supported versions
-        supported_vers_ext = extensions.get(SupportedVersionsClientExtension)
-        if supported_vers_ext is not None:
-            if self._client_version != TLSVersion.TLSv1_2:
-                raise AlertIllegalParameter(
-                    "received incorrect protocol version"
-                )
-            peer_supported_versions = supported_vers_ext.data
-        else:
-            peer_supported_versions = [self._client_version]
-
         supported_versions = range(
             self._maximum_version, self._minimum_version - 1, -1
         )
+        supported_vers_ext = extensions.get(SupportedVersionsClientExtension)
+        if supported_vers_ext is not None:
+            peer_supported_versions = tuple(supported_vers_ext.data)
+            client_versions = peer_supported_versions
+        else:
+            if self._client_version < self._minimum_version:
+                raise AlertProtocolVersion("no supported protocol version")
+            peer_supported_versions = None
+            client_versions = tuple(
+                range(self._client_version, self._minimum_version - 1, -1)
+            )
+
         version = negotiate(
             supported_versions,
-            peer_supported_versions,
+            client_versions,
             AlertProtocolVersion("no supported protocol version"),
         )
         self._version = version
@@ -431,7 +441,7 @@ class TLSHandshakeServer(TLSHandshake):
         # ALPN protocols
         alpn_ext = extensions.get(ALPNClientExtension)
         if alpn_ext is not None:
-            peer_alpn_protocols = alpn_ext.protocols
+            peer_alpn_protocols = tuple(alpn_ext.protocols)
         else:
             peer_alpn_protocols = None
 
@@ -442,38 +452,34 @@ class TLSHandshakeServer(TLSHandshake):
                 ech_server_name=ech_server_name,
                 cipher_suites=self._peer_cipher_suites,
                 protocol_version=version,
-                supported_versions=(
-                    tuple(peer_supported_versions)
-                    if supported_vers_ext is not None
-                    else None
-                ),
+                supported_versions=peer_supported_versions,
                 signature_algorithms=self._peer_signature_algorithms,
                 supported_groups=self._peer_supported_groups,
-                alpn_protocols=(
-                    tuple(peer_alpn_protocols)
-                    if peer_alpn_protocols is not None
-                    else None
-                ),
+                alpn_protocols=peer_alpn_protocols,
             )
-            handshake_context = HandshakeContext(
+            hs_context = HandshakeContext(
                 credential=self._credential,
                 verify_mode=self._verify_mode,
             )
-            self._client_hello_callback(client_hello_info, handshake_context)
+            self._client_hello_callback(client_hello_info, hs_context)
 
-            if handshake_context.alert_description is not None:
+            if hs_context.alert_description is not None:
                 try:
-                    alert_description = AlertDescription(
-                        handshake_context.alert_description
-                    )
+                    desc = AlertDescription(hs_context.alert_description)
                 except ValueError:
                     raise AlertInternalError("unknown alert type provided")
-                raise Alert(alert_description, "user triggered alert")
+                raise Alert(desc, "user triggered alert")
 
             # override current configuration
-            self._credential = handshake_context.credential
-            self._verify_mode = handshake_context.verify_mode
-            self._alpn_protocol = handshake_context.alpn_protocol
+            self._credential = hs_context.credential
+            self._verify_mode = hs_context.verify_mode
+            self._alpn_protocol = hs_context.alpn_protocol
+
+            if self._server_name is not None and hs_context.ack_server_name:
+                self._ack_server_name = True
+        else:
+            if self._server_name is not None:
+                self._ack_server_name = True
 
         if (
             self._alpn_protocol is None
@@ -641,44 +647,13 @@ class TLSHandshakeServer(TLSHandshake):
         assert self._client_version is not None
         assert self._cipher_suite is not None
 
-        extensions = Extensions()
-
-        # Renegotiation Info
-        if self._secure_renegotiation:
-            extensions.append(RenegotiationInfoExtension(b""))
-
-        # Extended Master Secret
-        if self._extended_master_secret:
-            extensions.append(ExtendedMasterSecretExtension())
-
-        # Encrypt then Mac
-        if self._encrypt_then_mac:
-            extensions.append(EncryptThenMacExtension())
-
-        # EC Point Formats
-        if ExtensionType.EC_POINT_FORMATS in self._extensions_recv:
-            extensions.append(ECPointFormatsExtension(self._ec_point_formats))
-
-        # NPN Protocols
-        if self._npn_expected:
-            extensions.append(NPNServerExtension(self._npn_protocols))
-
-        # Session Ticket
-        if self._ticket_expected:
-            extensions.append(SessionTicketExtension(b""))
-
-        # ALPN Protocols
-        if self._alpn_protocol is not None:
-            assert not self._npn_expected
-            extensions.append(ALPNServerExtension(self._alpn_protocol))
-
         server_hello = ServerHello(
             version=self._client_version,
             random=self._server_random,
             session_id=self._session_id,
             cipher_suite=self._cipher_suite.id,
             compression_method=Compression.NULL,
-            extensions=extensions,
+            extensions=self._get_extensions(),
         )
         self.message_cb(Direction.WRITE, server_hello)
         self._add_message(server_hello)
@@ -1547,33 +1522,7 @@ class TLSHandshakeServer(TLSHandshake):
 
         self._setup_traffic_tls13(Direction.WRITE, Epoch.HANDSHAKE)
 
-        enc_exts = Extensions()
-
-        # Early Data
-        if self._early_data_status == EarlyDataStatus.ACCEPTED:
-            enc_exts.append(EarlyDataServerExtension())
-
-        # ALPN Protocol
-        if self._alpn_protocol is not None:
-            enc_exts.append(ALPNServerExtension(self._alpn_protocol))
-
-        # ALPS
-        if (
-            self._session.has_alps
-            and self._early_data_status != EarlyDataStatus.ACCEPTED
-        ):
-            enc_exts.append(ALPSExtension(self._session.local_alps))
-
-        # ECH retry configs
-        if self._ech_status == ECHStatus.REJECTED:
-            retry_configs: list[ECHConfig] = []
-            for ech_key in self._ech_keys:
-                if ech_key.is_retry_config:
-                    retry_configs.append(ech_key.ech_config)
-            if retry_configs:
-                enc_exts.append(ECHServerExtension(retry_configs))
-
-        encrypted_extensions = EncryptedExtensions(enc_exts)
+        encrypted_extensions = EncryptedExtensions(self._get_extensions())
         self.message_cb(Direction.WRITE, encrypted_extensions)
         self._add_message(encrypted_extensions)
 
@@ -1583,22 +1532,22 @@ class TLSHandshakeServer(TLSHandshake):
 
         if self._verify_mode != VerifyMode.CERT_NONE:
             context = b""
-            cert_exts = Extensions()
+            extensions = Extensions()
 
             # Signature Algorithms
-            cert_exts.append(
+            extensions.append(
                 SignatureAlgorithmsExtension(self._signature_algorithms)
             )
 
             # Certificate compression algorithm
             if self._certificate_compressions:
-                cert_exts.append(
+                extensions.append(
                     CompressedCertificateExtension(
                         self._certificate_compressions
                     )
                 )
 
-            cert_request = CertificateRequestTLS13(context, cert_exts)
+            cert_request = CertificateRequestTLS13(context, extensions)
             self.message_cb(Direction.WRITE, cert_request)
             self._add_message(cert_request)
 
@@ -1930,6 +1879,72 @@ class TLSHandshakeServer(TLSHandshake):
         total_binders_length = sum(1 + len(binder) for binder in binders)
         total_length = 2 + total_binders_length
         return handshake_data[:-total_length]
+
+    def _get_extensions(self) -> Extensions:
+        assert self._version is not None
+        assert self._session is not None
+
+        extensions = Extensions()
+
+        # Server Name Indicator
+        # RFC 6066
+        # When resuming a session, the server MUST NOT include a server_name
+        # extension in the server hello.
+        if self._ack_server_name and not self._session_reused:
+            extensions.append(SNIServerExtension())
+
+        # ALPN Protocols
+        if self._alpn_protocol is not None:
+            assert not self._npn_expected
+            extensions.append(ALPNServerExtension(self._alpn_protocol))
+
+        if self._version >= TLSVersion.TLSv1_3:
+            # Early Data
+            if self._early_data_status == EarlyDataStatus.ACCEPTED:
+                extensions.append(EarlyDataServerExtension())
+
+            # ECH retry configs
+            if self._ech_status == ECHStatus.REJECTED:
+                retry_configs = [
+                    k.ech_config for k in self._ech_keys if k.is_retry_config
+                ]
+                if retry_configs:
+                    extensions.append(ECHServerExtension(retry_configs))
+
+            # ALPS
+            if (
+                self._session.has_alps
+                and self._early_data_status != EarlyDataStatus.ACCEPTED
+            ):
+                extensions.append(ALPSExtension(self._session.local_alps))
+        else:
+            # Renegotiation Info
+            if self._secure_renegotiation:
+                extensions.append(RenegotiationInfoExtension(b""))
+
+            # Extended Master Secret
+            if self._extended_master_secret:
+                extensions.append(ExtendedMasterSecretExtension())
+
+            # Encrypt then Mac
+            if self._encrypt_then_mac:
+                extensions.append(EncryptThenMacExtension())
+
+            # EC Point Formats
+            if ExtensionType.EC_POINT_FORMATS in self._extensions_recv:
+                extensions.append(
+                    ECPointFormatsExtension(self._ec_point_formats)
+                )
+
+            # NPN Protocols
+            if self._npn_expected:
+                extensions.append(NPNServerExtension(self._npn_protocols))
+
+            # Session Ticket
+            if self._ticket_expected:
+                extensions.append(SessionTicketExtension(b""))
+
+        return extensions
 
     def _process_extensions(self, extensions: Extensions) -> None:
         assert self._version is not None
