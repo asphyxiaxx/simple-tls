@@ -21,14 +21,13 @@
 from __future__ import annotations
 
 import enum
+from dataclasses import dataclass
 
 from simple_tls.compression import ZLIB, ZSTD, Brotli
 
-# ruff: disable[E501]
-
 TLS11_DOWNGRADE_SENTINEL = b"DOWNGRD\x00"
 TLS12_DOWNGRADE_SENTINEL = b"DOWNGRD\x01"
-TLS13_HRR_SENTINEL = b"\xcf!\xadt\xe5\x9aa\x11\xbe\x1d\x8c\x02\x1ee\xb8\x91\xc2\xa2\x11\x16z\xbb\x8c^\x07\x9e\t\xe2\xc8\xa83\x9c"
+TLS13_HRR_SENTINEL = b"\xcf!\xadt\xe5\x9aa\x11\xbe\x1d\x8c\x02\x1ee\xb8\x91\xc2\xa2\x11\x16z\xbb\x8c^\x07\x9e\t\xe2\xc8\xa83\x9c"  # noqa: E501
 
 TLS13_CLIENT_CONTEXT_STRING = b"TLS 1.3, client CertificateVerify"
 TLS13_SERVER_CONTEXT_STRING = b"TLS 1.3, server CertificateVerify"
@@ -298,6 +297,7 @@ class SignatureAlgorithm(int, TLSEnum):
 
 
 class SignatureScheme(int, TLSEnum):
+    # ruff: disable[E501]
     # fmt: off
 
     RSA_MD5 = _sigscheme(HashAlgorithm.MD5, SignatureAlgorithm.RSA)
@@ -331,6 +331,7 @@ class SignatureScheme(int, TLSEnum):
     ED448 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.ED448)
 
     # fmt: on
+    # ruff: enable[E501]
 
 
 class TLSVersion(int, TLSEnum):
@@ -341,47 +342,6 @@ class TLSVersion(int, TLSEnum):
     DTLSv1 = 0xFEFF
     DTLSv1_2 = 0xFEFD
     DTLSv1_3 = 0xFE37
-
-
-class _Cipher:
-    def __init__(
-        self,
-        id: int,
-        name: str,
-        minimum_version: int,
-        maximum_version: int,
-        strength_bits: int,
-        alg_bits: int,
-        aead: bool,
-        symmetric: Symmetric,
-        digest: HashAlgorithm | None,
-        prf_hash: HashAlgorithm,
-        kea: KeyExchange,
-        auth: Authentication,
-    ):
-        self.id = id
-        self.name = name
-        self.minimum_version = minimum_version
-        self.maximum_version = maximum_version
-        self.strength_bits = strength_bits
-        self.alg_bits = alg_bits
-        self.aead = aead
-        self.symmetric = symmetric
-        self.record_mac = digest
-        self.prf_hash = prf_hash
-        self.kea = kea
-        self.auth = auth
-
-    def __hash__(self) -> int:
-        return hash(self.id)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, _Cipher):
-            return self.id == other.id
-        return self.id == other
-
-    def __repr__(self) -> str:
-        return f"<0x{self.id:04X}:{self.name}>"
 
 
 class Symmetric(enum.IntEnum):
@@ -404,7 +364,7 @@ class KeyExchange(enum.IntEnum):
     RSA = enum.auto()
     DHE = enum.auto()
     ECDHE = enum.auto()
-    NONE = enum.auto()  # TLS1.3 handled separately
+    NONE = enum.auto()
 
 
 class Authentication(enum.IntEnum):
@@ -413,6 +373,30 @@ class Authentication(enum.IntEnum):
     ECDSA = enum.auto()
     ANON = enum.auto()
     NONE = enum.auto()
+
+
+@dataclass(frozen=True)
+class _Cipher:
+    id: int
+    name: str
+    minimum_version: int
+    maximum_version: int
+    strength_bits: int
+    alg_bits: int
+    aead: bool
+    symmetric: Symmetric
+    digest: HashAlgorithm | None
+    prf_hash: HashAlgorithm
+    kea: KeyExchange
+    auth: Authentication
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _Cipher):
+            return self.id == other.id
+        return self.id == other
 
 
 class CipherSuite(TLSEnum):
@@ -438,7 +422,7 @@ class CipherSuite(TLSEnum):
 
     @property
     def digest(self) -> HashAlgorithm | None:
-        return self.value.record_mac
+        return self.value.digest
 
     @property
     def prf_hash(self) -> HashAlgorithm:
@@ -465,7 +449,7 @@ class CipherSuite(TLSEnum):
         return hash(self.id)
 
     def __repr__(self) -> str:
-        return f"{self.value}"
+        return f"CipherSuite.{self.name}: {self.id}"
 
     TLS_RSA_WITH_NULL_MD5 = _Cipher(
         id=0x0001,
@@ -1481,8 +1465,6 @@ class HpkeKemId(int, TLSEnum):
     DHKEM_P512_HKDF_SHA512 = 0x0012
     DHKEM_X25519_HKDF_SHA256 = 0x0020
 
-
-# ruff: enable[E501]
 
 # TLS version
 
