@@ -208,10 +208,12 @@ class TLSConnection:
 
         buf.extend(data)
 
-    def bio_read(self, length: int = -1) -> bytes:
+    def bio_read(self, length: int = 16384) -> bytes:
         """
         Return data to send
         """
+        if length < 0:
+            raise ValueError("length cannot be negative number")
         if length == 0:
             return b""
 
@@ -219,7 +221,7 @@ class TLSConnection:
 
         if not buf:
             raise TLSWantReadError()
-        if length < 0 or length >= len(buf):
+        if length >= len(buf):
             data = bytes(buf)
             buf.clear()
         else:
@@ -236,9 +238,12 @@ class TLSConnection:
 
     def read(
         self,
-        length: int = -1,
+        length: int = 16384,
         buffer: WritableBuffer | None = None,
     ) -> int | bytes:
+        if length < 0:
+            raise ValueError("length cannot be negative number")
+
         hs = self._handshake
         app_data = None
         app_data_len = 0
@@ -249,7 +254,7 @@ class TLSConnection:
             pending_remaining = pending_length - pending_offset
 
             if pending_remaining > 0:
-                if length < 0 or length > pending_remaining:
+                if length > pending_remaining:
                     app_data_len = pending_remaining
                 else:
                     app_data_len = length
