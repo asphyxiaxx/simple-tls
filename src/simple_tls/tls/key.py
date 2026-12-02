@@ -281,7 +281,6 @@ _GROUP_IDS = {
     "secp256r1": NamedGroup.SECP256R1,
     "secp384r1": NamedGroup.SECP384R1,
     "secp521r1": NamedGroup.SECP521R1,
-    "secp256k1": NamedGroup.SECP256K1,
 }
 
 
