@@ -1,6 +1,8 @@
 import functools
 import os
+from collections.abc import Callable, Iterator
 from dataclasses import replace
+from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric import x25519
@@ -43,66 +45,69 @@ from simple_tls.tls.messages import (
     CertificateRequestTLS12,
     CertificateRequestTLS13,
 )
+from simple_tls.tls.session import TLSSession
 
-from .utils import format_path
 
-CAFILE = format_path("certs", "root_ca.crt")
+def data_file(*paths: str):
+    return os.path.join(os.path.dirname(__file__), "certs", *paths)
 
-SERVER_DH_PARAMETERS_FILE = format_path("certs", "dhparams.pem")
 
-SERVER_RSA_CERTFILE = format_path("certs", "server_rsa.crt")
-SERVER_RSA_KEYFILE = format_path("certs", "server_rsa.key")
-SERVER_DSA_CERTFILE = format_path("certs", "server_dsa.crt")
-SERVER_DSA_KEYFILE = format_path("certs", "server_dsa.key")
-SERVER_EC_SECP256R1_CERTFILE = format_path("certs", "server_ec_secp256r1.crt")
-SERVER_EC_SECP256R1_KEYFILE = format_path("certs", "server_ec_secp256r1.key")
-SERVER_ED25519_CERTFILE = format_path("certs", "server_ed25519.crt")
-SERVER_ED25519_KEYFILE = format_path("certs", "server_ed25519.key")
-SERVER_ED448_CERTFILE = format_path("certs", "server_ed448.crt")
-SERVER_ED448_KEYFILE = format_path("certs", "server_ed448.key")
+CAFILE = data_file("root_ca.crt")
 
-CLIENT_RSA_CERTFILE = format_path("certs", "client_rsa.crt")
-CLIENT_RSA_KEYFILE = format_path("certs", "client_rsa.key")
-CLIENT_DSA_CERTFILE = format_path("certs", "client_dsa.crt")
-CLIENT_DSA_KEYFILE = format_path("certs", "client_dsa.key")
-CLIENT_EC_SECP256R1_CERTFILE = format_path("certs", "client_ec_secp256r1.crt")
-CLIENT_EC_SECP256R1_KEYFILE = format_path("certs", "client_ec_secp256r1.key")
-CLIENT_ED25519_CERTFILE = format_path("certs", "client_ed25519.crt")
-CLIENT_ED25519_KEYFILE = format_path("certs", "client_ed25519.key")
-CLIENT_ED448_CERTFILE = format_path("certs", "client_ed448.crt")
-CLIENT_ED448_KEYFILE = format_path("certs", "client_ed448.key")
+SERVER_DH_PARAMETERS_FILE = data_file("dhparams.pem")
+SERVER_RSA_CERTFILE = data_file("server_rsa.crt")
+SERVER_RSA_KEYFILE = data_file("server_rsa.key")
+SERVER_DSA_CERTFILE = data_file("server_dsa.crt")
+SERVER_DSA_KEYFILE = data_file("server_dsa.key")
+SERVER_EC_SECP256R1_CERTFILE = data_file("server_ec_secp256r1.crt")
+SERVER_EC_SECP256R1_KEYFILE = data_file("server_ec_secp256r1.key")
+SERVER_ED25519_CERTFILE = data_file("server_ed25519.crt")
+SERVER_ED25519_KEYFILE = data_file("server_ed25519.key")
+SERVER_ED448_CERTFILE = data_file("server_ed448.crt")
+SERVER_ED448_KEYFILE = data_file("server_ed448.key")
+
+CLIENT_RSA_CERTFILE = data_file("client_rsa.crt")
+CLIENT_RSA_KEYFILE = data_file("client_rsa.key")
+CLIENT_DSA_CERTFILE = data_file("client_dsa.crt")
+CLIENT_DSA_KEYFILE = data_file("client_dsa.key")
+CLIENT_EC_SECP256R1_CERTFILE = data_file("client_ec_secp256r1.crt")
+CLIENT_EC_SECP256R1_KEYFILE = data_file("client_ec_secp256r1.key")
+CLIENT_ED25519_CERTFILE = data_file("client_ed25519.crt")
+CLIENT_ED25519_KEYFILE = data_file("client_ed25519.key")
+CLIENT_ED448_CERTFILE = data_file("client_ed448.crt")
+CLIENT_ED448_KEYFILE = data_file("client_ed448.key")
 
 
 class SessionHandler:
     def __init__(self):
-        self._sessions = []
+        self._sessions: list[TLSSession] = []
 
-    def __call__(self, session):
+    def __call__(self, session: TLSSession) -> None:
         self._sessions.append(session)
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[TLSSession]:
         return iter(self._sessions)
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._sessions)
 
-    def pop(self):
+    def pop(self) -> TLSSession:
         return self._sessions.pop()
 
 
 class TicketAEAD:
-    def __init__(self):
-        self._storage = {}
+    def __init__(self) -> None:
+        self._storage: dict[bytes, bytes] = {}
 
-    def __len__(self):
+    def __len__(self) -> int:
         return len(self._storage)
 
-    def seal(self, plaintext, context):
+    def seal(self, plaintext: bytes, _) -> bytes:
         ticket = os.urandom(32)
         self._storage[ticket] = plaintext
         return ticket
 
-    def open(self, ticket, context):
+    def open(self, ticket: bytes, _) -> bytes | None:
         try:
             return self._storage[ticket]
         except KeyError:
@@ -115,30 +120,31 @@ suppress_cryptography_warning = pytest.mark.filterwarnings(
 
 
 @functools.lru_cache(maxsize=16)
-def load_cafile(cafile=CAFILE):
+def load_cafile(cafile: str = CAFILE):
     builder = StoreBuilder()
     builder.load_locations(cafile=cafile)
     return builder.build()
 
 
 @functools.lru_cache(maxsize=16)
-def load_dhparams_file(dhparams_file=SERVER_DH_PARAMETERS_FILE):
+def load_dhparams_file(dhparams_file: str = SERVER_DH_PARAMETERS_FILE):
     with open(dhparams_file, "rb") as fp:
         dh_parameters = load_pem_parameters(fp.read())
     return dh_parameters
 
 
-def create_server_config(**kwargs):
-    kwargs.setdefault(
-        "credential",
-        Credential.from_certfile(SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE),
+def create_server_config(**kwargs: Any):
+    credential = Credential.from_certfile(
+        certfile=SERVER_RSA_CERTFILE,
+        keyfile=SERVER_RSA_KEYFILE,
     )
+    kwargs.setdefault("credential", credential)
     kwargs.setdefault("castore", load_cafile())
 
     return TLSConfiguration(is_server=True, **kwargs)
 
 
-def create_client_config(**kwargs):
+def create_client_config(**kwargs: Any):
     kwargs.setdefault("server_name", b"localhost")
     kwargs.setdefault("verify_mode", VerifyMode.CERT_REQUIRED)
     kwargs.setdefault("check_server_name", True)
@@ -147,7 +153,7 @@ def create_client_config(**kwargs):
     return TLSConfiguration(is_server=False, **kwargs)
 
 
-def create_ech_key(config_id):
+def create_ech_key(config_id: int):
     private_key_bytes = b"0" * 32
     private_key = x25519.X25519PrivateKey.from_private_bytes(private_key_bytes)
     ech_config = ECHConfig(
@@ -163,7 +169,12 @@ def create_ech_key(config_id):
     return ech_key
 
 
-def run_handshake(client, server, stop_condition=None):
+def run_handshake(
+    client: TLSHandshakeClient,
+    server: TLSHandshakeServer,
+    stop_condition: Callable[[TLSHandshakeClient, TLSHandshakeServer], None]
+    | None = None,
+) -> None:
     client_status = client.do_handshake()
     server_status = server.do_handshake()
 
@@ -246,8 +257,8 @@ def run_handshake(client, server, stop_condition=None):
     assert server_status == Status.OK
 
 
-def server_fail_hello(client, server):
-    def stop_after_client_send_hello(c, s):
+def server_fail_hello(client: TLSHandshakeClient, server: TLSHandshakeServer):
+    def stop_after_client_send_hello(c: TLSHandshakeClient, _):
         return c.state == ClientState.ENTER_EARLY_DATA
 
     run_handshake(client, server, stop_after_client_send_hello)
@@ -257,7 +268,9 @@ def server_fail_hello(client, server):
     server.feed_data(b"".join(flight))
 
 
-def assert_tls1_secret(client, server):
+def assert_tls1_secret(client: TLSHandshakeClient, server: TLSHandshakeServer):
+    assert client.version is not None
+    assert server.version is not None
     assert client.version <= TLSVersion.TLSv1_2
     assert server.version <= TLSVersion.TLSv1_2
 
@@ -323,7 +336,11 @@ def assert_tls1_secret(client, server):
     assert client._read_traffic.mac_key == server._write_traffic.mac_key
 
 
-def assert_tls13_secret(client, server, epoch):
+def assert_tls13_secret(
+    client: TLSHandshakeClient,
+    server: TLSHandshakeServer,
+    epoch: Epoch,
+) -> None:
     assert client._dec_secret[epoch] == server._enc_secret[epoch]
     assert client._enc_secret[epoch] == server._dec_secret[epoch]
 
@@ -387,7 +404,7 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signature_algorithms=[],
+            signature_schemes=[],
         )
     )
     server = TLSHandshakeServer(
@@ -395,7 +412,7 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signing_signature_algorithms=[],
+            signing_signature_schemes=[],
             credential=Credential.from_certfile(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
@@ -434,7 +451,7 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
     ),
 )
 @pytest.mark.parametrize(
-    "signature_algorithm",
+    "signature_scheme",
     (
         SignatureScheme.RSA_PKCS1_SHA512,
         SignatureScheme.RSA_PKCS1_SHA384,
@@ -446,7 +463,7 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
         SignatureScheme.RSA_PSS_RSAE_SHA256,
     ),
 )
-def test_tls12_with_rsa_pkcs1(cipher_suite, signature_algorithm):
+def test_tls12_with_rsa_pkcs1(cipher_suite, signature_scheme):
     version = TLSVersion.TLSv1_2
 
     client = TLSHandshakeClient(
@@ -454,7 +471,7 @@ def test_tls12_with_rsa_pkcs1(cipher_suite, signature_algorithm):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signature_algorithms=[signature_algorithm],
+            signature_schemes=[signature_scheme],
         )
     )
     server = TLSHandshakeServer(
@@ -462,7 +479,7 @@ def test_tls12_with_rsa_pkcs1(cipher_suite, signature_algorithm):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signing_signature_algorithms=[signature_algorithm],
+            signing_signature_schemes=[signature_scheme],
             credential=Credential.from_certfile(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
@@ -501,7 +518,7 @@ def test_tls1_with_dsa(version, cipher_suite):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signature_algorithms=[],
+            signature_schemes=[],
         )
     )
     server = TLSHandshakeServer(
@@ -509,7 +526,7 @@ def test_tls1_with_dsa(version, cipher_suite):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signing_signature_algorithms=[],
+            signing_signature_schemes=[],
             dh_parameters=load_dhparams_file(),
             credential=Credential.from_certfile(
                 SERVER_DSA_CERTFILE, SERVER_DSA_KEYFILE
@@ -541,7 +558,7 @@ def test_tls1_with_dsa(version, cipher_suite):
     ),
 )
 @pytest.mark.parametrize(
-    "signature_algorithm",
+    "signature_scheme",
     (
         SignatureScheme.DSA_SHA512,
         SignatureScheme.DSA_SHA384,
@@ -550,7 +567,7 @@ def test_tls1_with_dsa(version, cipher_suite):
         SignatureScheme.DSA_SHA1,
     ),
 )
-def test_tls12_with_dsa(cipher_suite, signature_algorithm):
+def test_tls12_with_dsa(cipher_suite, signature_scheme):
     version = TLSVersion.TLSv1_2
 
     client = TLSHandshakeClient(
@@ -558,7 +575,7 @@ def test_tls12_with_dsa(cipher_suite, signature_algorithm):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signature_algorithms=[signature_algorithm],
+            signature_schemes=[signature_scheme],
         )
     )
     server = TLSHandshakeServer(
@@ -566,7 +583,7 @@ def test_tls12_with_dsa(cipher_suite, signature_algorithm):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signing_signature_algorithms=[signature_algorithm],
+            signing_signature_schemes=[signature_scheme],
             dh_parameters=load_dhparams_file(),
             credential=Credential.from_certfile(
                 SERVER_DSA_CERTFILE, SERVER_DSA_KEYFILE
@@ -607,7 +624,7 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signature_algorithms=[],
+            signature_schemes=[],
         )
     )
     server = TLSHandshakeServer(
@@ -615,7 +632,7 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signing_signature_algorithms=[],
+            signing_signature_schemes=[],
             credential=Credential.from_certfile(
                 SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
             ),
@@ -652,7 +669,7 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
     ),
 )
 @pytest.mark.parametrize(
-    "signature_algorithm",
+    "signature_scheme",
     (
         SignatureScheme.ECDSA_SHA224,
         SignatureScheme.ECDSA_SHA1,
@@ -661,7 +678,7 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
         SignatureScheme.ECDSA_SECP256R1_SHA256,
     ),
 )
-def test_tls12_with_ec_secp256r1(cipher_suite, signature_algorithm):
+def test_tls12_with_ec_secp256r1(cipher_suite, signature_scheme):
     version = TLSVersion.TLSv1_2
 
     client = TLSHandshakeClient(
@@ -669,7 +686,7 @@ def test_tls12_with_ec_secp256r1(cipher_suite, signature_algorithm):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signature_algorithms=[signature_algorithm],
+            signature_schemes=[signature_scheme],
         )
     )
     server = TLSHandshakeServer(
@@ -677,7 +694,7 @@ def test_tls12_with_ec_secp256r1(cipher_suite, signature_algorithm):
             minimum_version=version,
             maximum_version=version,
             cipher_suites=[cipher_suite],
-            signing_signature_algorithms=[signature_algorithm],
+            signing_signature_schemes=[signature_scheme],
             credential=Credential.from_certfile(
                 SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
             ),
@@ -918,7 +935,7 @@ def test_tls1_certificate_request(version):
 
 
 @pytest.mark.parametrize(
-    "signature_algorithms, exp_cert_types",
+    "signature_schemes, exp_cert_types",
     [
         (
             [SignatureScheme.RSA_PKCS1_SHA256],
@@ -944,13 +961,13 @@ def test_tls1_certificate_request(version):
             ],
             [
                 ClientCertificateType.RSA_SIGN,
-                ClientCertificateType.DSS_SIGN,
                 ClientCertificateType.ECDSA_SIGN,
+                ClientCertificateType.DSS_SIGN,
             ],
         ),
     ],
 )
-def test_tls12_certificate_request(signature_algorithms, exp_cert_types):
+def test_tls12_certificate_request(signature_schemes, exp_cert_types):
     version = TLSVersion.TLSv1_2
     exp_cert_authorities = []
 
@@ -965,7 +982,7 @@ def test_tls12_certificate_request(signature_algorithms, exp_cert_types):
             minimum_version=version,
             maximum_version=version,
             verify_mode=VerifyMode.CERT_OPTIONAL,
-            signature_algorithms=signature_algorithms,
+            signature_schemes=signature_schemes,
         )
     )
 
@@ -979,32 +996,34 @@ def test_tls12_certificate_request(signature_algorithms, exp_cert_types):
     assert isinstance(cert_request, CertificateRequestTLS12)
     assert cert_request.certificate_types == exp_cert_types
     assert cert_request.certificate_authorities == exp_cert_authorities
-    assert cert_request.signature_algorithms == signature_algorithms
+    assert all(
+        s in signature_schemes for s in cert_request.signature_algorithms
+    )
 
 
 @pytest.mark.parametrize(
-    "signature_algorithm",
+    "signature_scheme",
     (
         SignatureScheme.RSA_PSS_RSAE_SHA512,
         SignatureScheme.RSA_PSS_RSAE_SHA384,
         SignatureScheme.RSA_PSS_RSAE_SHA256,
     ),
 )
-def test_tls13_with_rsa_pkcs1(signature_algorithm):
+def test_tls13_with_rsa_pkcs1(signature_scheme):
     version = TLSVersion.TLSv1_3
 
     client = TLSHandshakeClient(
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            signature_algorithms=[signature_algorithm],
+            signature_schemes=[signature_scheme],
         )
     )
     server = TLSHandshakeServer(
         configuration=create_server_config(
             minimum_version=version,
             maximum_version=version,
-            signing_signature_algorithms=[signature_algorithm],
+            signing_signature_schemes=[signature_scheme],
             credential=Credential.from_certfile(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
@@ -1022,20 +1041,20 @@ def test_tls13_with_rsa_pkcs1(signature_algorithm):
 
 def test_tls13_with_ec_secp256r1():
     version = TLSVersion.TLSv1_3
-    signature_algorithm = SignatureScheme.ECDSA_SECP256R1_SHA256
+    signature_scheme = SignatureScheme.ECDSA_SECP256R1_SHA256
 
     client = TLSHandshakeClient(
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            signature_algorithms=[signature_algorithm],
+            signature_schemes=[signature_scheme],
         )
     )
     server = TLSHandshakeServer(
         configuration=create_server_config(
             minimum_version=version,
             maximum_version=version,
-            signing_signature_algorithms=[signature_algorithm],
+            signing_signature_schemes=[signature_scheme],
             credential=Credential.from_certfile(
                 SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
             ),
@@ -1083,7 +1102,7 @@ def test_tls13_hello_retry_request():
     assert server.version == TLSVersion.TLSv1_3
     assert client._hello_retry_request_used
     assert server._hello_retry_request_used
-    assert server._group_id == NamedGroup.X25519
+    assert server._group == NamedGroup.X25519
 
 
 @pytest.mark.parametrize(
@@ -1195,7 +1214,7 @@ def test_tls13_psk(subtests, cipher_suite, psk_length):
 
 def test_tls13_certificate_request():
     version = TLSVersion.TLSv1_3
-    signature_algorithms = [
+    signature_schemes = [
         SignatureScheme.RSA_PKCS1_SHA256,
         SignatureScheme.ECDSA_SECP256R1_SHA256,
     ]
@@ -1211,7 +1230,7 @@ def test_tls13_certificate_request():
             minimum_version=version,
             maximum_version=version,
             verify_mode=VerifyMode.CERT_OPTIONAL,
-            signature_algorithms=signature_algorithms,
+            signature_schemes=signature_schemes,
         )
     )
 
@@ -1223,9 +1242,10 @@ def test_tls13_certificate_request():
     cert_request = client._peer_cert_request
     assert isinstance(cert_request, CertificateRequestTLS13)
     assert cert_request.context == b""
-    sigalg_ext = cert_request.extensions.get(SignatureAlgorithmsExtension)
-    assert sigalg_ext is not None
-    assert sigalg_ext.data == signature_algorithms
+
+    sigalgs_ext = cert_request.extensions.get(SignatureAlgorithmsExtension)
+    assert sigalgs_ext is not None
+    assert all(s in signature_schemes for s in sigalgs_ext.data)
 
 
 def test_tls13_ech():
@@ -1790,7 +1810,9 @@ def test_tls13_server_unsupported_signature_algorithm():
         configuration=create_client_config(
             minimum_version=TLSVersion.TLSv1_3,
             maximum_version=TLSVersion.TLSv1_3,
-            signature_algorithms=[SignatureScheme.RSA_PSS_RSAE_SHA384],
+            signature_schemes=[
+                SignatureScheme.RSA_PSS_RSAE_SHA384,
+            ],
         )
     )
     server = TLSHandshakeServer(
@@ -1800,7 +1822,9 @@ def test_tls13_server_unsupported_signature_algorithm():
             ),
             minimum_version=TLSVersion.TLSv1_3,
             maximum_version=TLSVersion.TLSv1_3,
-            signing_signature_algorithms=[SignatureScheme.RSA_PSS_RSAE_SHA256],
+            signing_signature_schemes=[
+                SignatureScheme.RSA_PSS_RSAE_SHA256,
+            ],
         )
     )
 

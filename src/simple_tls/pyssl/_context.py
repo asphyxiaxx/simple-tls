@@ -92,7 +92,7 @@ class SSLContext(_ssl.SSLContext):
         self._cipher_suites: Sequence[tls.CipherSuite] = (
             tls.TLSConfiguration.cipher_suites
         )
-        self._supported_groups: Sequence[int] | None = (
+        self._supported_groups: Sequence[tls.NamedGroup] | None = (
             tls.TLSConfiguration.supported_groups
         )
         self._npn_protocols: list[bytes] | None = None
@@ -194,7 +194,7 @@ class SSLContext(_ssl.SSLContext):
     ) -> None:
         raise NotImplementedError
 
-    _ECDH_CURVES: ClassVar[dict[str, int]] = {
+    _ECDH_CURVES: ClassVar[dict[str, tls.NamedGroup]] = {
         "prime256v1": tls.NamedGroup.SECP256R1,
         "secp256r1": tls.NamedGroup.SECP256R1,
         "secp384r1": tls.NamedGroup.SECP384R1,
@@ -204,7 +204,7 @@ class SSLContext(_ssl.SSLContext):
     }
 
     def set_ecdh_curve(self, curve: str) -> None:
-        groups: list[int] = []
+        groups = []
         for c in curve.split(":"):
             if not c:
                 continue

@@ -1,23 +1,8 @@
 import functools
 import json
-import os
 from pathlib import Path
 
 import pytest
-
-
-def format_path(*paths: str):
-    return os.path.join(os.path.dirname(__file__), *paths)
-
-
-def stdout(indicator: str = "."):
-    return print(indicator, end="", flush=True)
-
-
-def load(*paths: str, mode: str = "r"):
-    path = format_path(*paths)
-    with open(path, mode) as fp:
-        return fp.read()
 
 
 class WycheproofTest:

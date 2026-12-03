@@ -1,15 +1,18 @@
 import json
+import os
 
 import pytest
 
 from simple_tls.crypto.constant_time import cbc_remove_pad_and_mac
 
-from .utils import load
-
 
 def load_test_vectors():
-    """loads the JSON once and passes it to any test that asks for it"""
-    return json.loads(load("test_vectors", "cbc_mac_pad_kat.json"))
+    path = os.path.join(
+        os.path.dirname(__file__), "test_vectors", "cbc_mac_pad_kat.json"
+    )
+    with open(path) as fp:
+        data = fp.read()
+    return json.loads(data)
 
 
 @pytest.mark.parametrize(

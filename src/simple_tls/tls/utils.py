@@ -31,25 +31,41 @@ from cryptography.hazmat.primitives import hashes, hmac
 from cryptography.x509.oid import ExtensionOID
 
 from simple_tls.codec import Writer
+from simple_tls.compression import ZLIB, ZSTD, Brotli
 from simple_tls.crypto.kdf import hkdf_expand, hkdf_extract
 from simple_tls.crypto.utils import bytes_to_str, strxor
 from simple_tls.crypto.verification import Verifier
 from simple_tls.tls.alerts import AlertBadCertificate
 from simple_tls.tls.constants import (
-    TLS_VERSIONS,
-    UNSPECIFIED,
+    CertificateCompression,
     HandshakeType,
     HashAlgorithm,
+    TLSVersion,
 )
 from simple_tls.tls.enums import Protocol
+
+_T = TypeVar("_T")
+
 
 Buffer: TypeAlias = bytes | bytearray | memoryview
 WritableBuffer: TypeAlias = bytearray | memoryview
 StrOrBytesPath: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 IPAddress: TypeAlias = ipaddress.IPv4Address | ipaddress.IPv6Address
 
+TLS_VERSIONS = (
+    TLSVersion.TLSv1,
+    TLSVersion.TLSv1_1,
+    TLSVersion.TLSv1_2,
+    TLSVersion.TLSv1_3,
+)
 
-_T = TypeVar("_T")
+CERTIFICATE_COMPRESSIONS: tuple[int, ...] = ()
+if ZLIB.SUPPORTED:
+    CERTIFICATE_COMPRESSIONS += (CertificateCompression.ZLIB,)
+if ZSTD.SUPPORTED:
+    CERTIFICATE_COMPRESSIONS += (CertificateCompression.ZSTD,)
+if Brotli.SUPPORTED:
+    CERTIFICATE_COMPRESSIONS += (CertificateCompression.BROTLI,)
 
 
 def utcnow() -> datetime:
@@ -59,7 +75,7 @@ def utcnow() -> datetime:
 @overload
 def negotiate(
     supported: Iterable[_T],
-    offered: Container[_T] | None,
+    offered: Container[Any] | None,
     exception: None = None,
 ) -> _T | None: ...
 
@@ -67,14 +83,14 @@ def negotiate(
 @overload
 def negotiate(
     supported: Iterable[_T],
-    offered: Container[_T] | None,
+    offered: Container[Any] | None,
     exception: Exception = ...,
 ) -> _T: ...
 
 
 def negotiate(
     supported: Iterable[_T],
-    offered: Container[_T] | None,
+    offered: Container[Any] | None,
     exception: Exception | None = None,
 ) -> _T | None:
     if offered is not None:
@@ -124,17 +140,6 @@ def get_algorithm(hash_algorithm: int) -> hashes.HashAlgorithm:
         raise ValueError(f"Invalid hash_algorithm '{hash_algorithm}'")
 
 
-def get_hash(hash_algorithm: int, message: Buffer = b"") -> hashes.Hash:
-    if hash_algorithm == UNSPECIFIED:
-        hashobj = cast(hashes.Hash, MD5SHA1Hash())
-    else:
-        algorithm = get_algorithm(hash_algorithm)
-        hashobj = hashes.Hash(algorithm)
-
-    hashobj.update(message)  # type: ignore
-    return hashobj
-
-
 def prf(
     secret: bytes,
     label: bytes,
@@ -181,76 +186,90 @@ class MD5SHA1(hashes.HashAlgorithm):
 
 class MD5SHA1Hash:
     def __init__(self) -> None:
-        self.__md5 = hashes.Hash(hashes.MD5())
-        self.__sha1 = hashes.Hash(hashes.SHA1())
-        self.__algorithm = MD5SHA1()
+        self._md5 = hashes.Hash(hashes.MD5())
+        self._sha1 = hashes.Hash(hashes.SHA1())
+        self._algorithm = MD5SHA1()
 
     @property
     def algorithm(self) -> hashes.HashAlgorithm:
-        return self.__algorithm
+        return self._algorithm
 
     def update(self, data: bytes) -> None:
-        self.__md5.update(data)
-        self.__sha1.update(data)
+        self._md5.update(data)
+        self._sha1.update(data)
 
     def finalize(self) -> bytes:
-        return self.__md5.finalize() + self.__sha1.finalize()
+        return self._md5.finalize() + self._sha1.finalize()
 
     def copy(self) -> MD5SHA1Hash:
         new = MD5SHA1Hash()
-        new.__md5 = self.__md5.copy()
-        new.__sha1 = self.__sha1.copy()
+        new._md5 = self._md5.copy()
+        new._sha1 = self._sha1.copy()
         return new
 
 
 class Transcript:
     def __init__(self) -> None:
-        self.__buffer = bytearray()
-        self.__hashes: dict[int, hashes.Hash] = {}
+        self._buffer = bytearray()
+        self._hashes: dict[int | None, hashes.Hash] = {}
 
     def update_hash(self, data: bytes) -> None:
-        self.__buffer.extend(data)
-        for h in self.__hashes.values():
+        self._buffer.extend(data)
+        for h in self._hashes.values():
             h.update(data)
 
     def update_for_hrr(self, hash_algorithm: int) -> None:
         writer = Writer()
         writer.write_int(HandshakeType.MESSAGE_HASH, 1)
         writer.write_prefixed_bytes(self.digest(hash_algorithm), 3)
-        self.__buffer.clear()
-        self.__hashes.clear()
+        self._buffer.clear()
+        self._hashes.clear()
         self.update_hash(writer.tobytes())
 
     def get(self) -> bytes:
-        return bytes(self.__buffer)
+        return bytes(self._buffer)
 
-    def digest(self, hash_algorithm: int) -> bytes:
+    def digest(self, hash_algorithm: int | None) -> bytes:
         try:
-            hashobj = self.__hashes[hash_algorithm]
+            hashobj = self._hashes[hash_algorithm]
         except KeyError:
-            hashobj = get_hash(hash_algorithm, self.__buffer)
-            self.__hashes[hash_algorithm] = hashobj
+            if hash_algorithm is None:
+                hashobj = cast(hashes.Hash, MD5SHA1Hash())
+            else:
+                algorithm = get_algorithm(hash_algorithm)
+                hashobj = hashes.Hash(algorithm)
+
+            hashobj.update(self._buffer)  # type: ignore
+            self._hashes[hash_algorithm] = hashobj
 
         return hashobj.copy().finalize()
 
     def copy(self) -> Transcript:
         cls = self.__class__
         new = cls.__new__(cls)
-        new.__buffer = self.__buffer.copy()
-        new.__hashes = {
+        new._buffer = self._buffer.copy()
+        new._hashes = {
             hashalg: hashobj.copy()
-            for hashalg, hashobj in self.__hashes.items()
+            for hashalg, hashobj in self._hashes.items()
         }
         return new
 
 
 class KeySchedule:
     def __init__(self, hash_algorithm: int) -> None:
-        self.hash_algorithm = hash_algorithm
-        self.algorithm = get_algorithm(self.hash_algorithm)
-        self.digest_size = self.algorithm.digest_size
-        self.generation = 0
-        self.secret = bytes(self.digest_size)
+        self._generation = 0
+        self._hash_algorithm = hash_algorithm
+        self._algorithm = get_algorithm(self._hash_algorithm)
+        self._secret = bytes(self.digest_size)
+        self._empty_digest = hashes.Hash(self._algorithm).finalize()
+
+    @property
+    def generation(self) -> int:
+        return self._generation
+
+    @property
+    def digest_size(self) -> int:
+        return self._algorithm.digest_size
 
     def certificate_verify_data(
         self, context: bytes, transcript: Transcript
@@ -259,7 +278,7 @@ class KeySchedule:
             (b"\x20" * 64)
             + context
             + b"\x00"
-            + transcript.digest(self.hash_algorithm)
+            + transcript.digest(self._hash_algorithm)
         )
 
     def finished_verify_data(
@@ -270,22 +289,22 @@ class KeySchedule:
             label=b"finished",
             data=b"",
             length=self.digest_size,
-            algorithm=self.algorithm,
+            algorithm=self._algorithm,
         )
-        data = transcript.digest(self.hash_algorithm)
-        return hkdf_extract(hmac_key, data, self.algorithm)
+        data = transcript.digest(self._hash_algorithm)
+        return hkdf_extract(hmac_key, data, self._algorithm)
 
     def ech_accept_confirmation(
         self, inner_client_random: bytes, label: bytes, transcript: Transcript
     ) -> bytes:
-        secret = hkdf_extract(b"", inner_client_random, self.algorithm)
-        data = transcript.digest(self.hash_algorithm)
+        secret = hkdf_extract(b"", inner_client_random, self._algorithm)
+        data = transcript.digest(self._hash_algorithm)
         return hkdf_expand_label(
             secret=secret,
             label=label,
             data=data,
             length=8,
-            algorithm=self.algorithm,
+            algorithm=self._algorithm,
         )
 
     def upd_secret(self, secret: bytes) -> bytes:
@@ -294,7 +313,7 @@ class KeySchedule:
             label=b"traffic upd",
             data=b"",
             length=self.digest_size,
-            algorithm=self.algorithm,
+            algorithm=self._algorithm,
         )
 
     def resumption_secret(self, secret: bytes, ticket_nonce: bytes) -> bytes:
@@ -303,35 +322,36 @@ class KeySchedule:
             label=b"resumption",
             data=ticket_nonce,
             length=self.digest_size,
-            algorithm=self.algorithm,
+            algorithm=self._algorithm,
         )
 
     def derive_secret(self, label: bytes, transcript: Transcript) -> bytes:
-        data = transcript.digest(self.hash_algorithm)
+        data = transcript.digest(self._hash_algorithm)
         return hkdf_expand_label(
-            secret=self.secret,
+            secret=self._secret,
             label=label,
             data=data,
             length=self.digest_size,
-            algorithm=self.algorithm,
+            algorithm=self._algorithm,
         )
 
     def extract(self, key_material: bytes | None = None) -> None:
         if key_material is None:
             key_material = bytes(self.digest_size)
 
-        if self.generation:
-            data = get_hash(self.hash_algorithm).finalize()
-            self.secret = hkdf_expand_label(
-                secret=self.secret,
+        if self._generation:
+            self._secret = hkdf_expand_label(
+                secret=self._secret,
                 label=b"derived",
-                data=data,
+                data=self._empty_digest,
                 length=self.digest_size,
-                algorithm=self.algorithm,
+                algorithm=self._algorithm,
             )
 
-        self.generation += 1
-        self.secret = hkdf_extract(self.secret, key_material, self.algorithm)
+        self._generation += 1
+        self._secret = hkdf_extract(
+            self._secret, key_material, self._algorithm
+        )
 
 
 class Validator:

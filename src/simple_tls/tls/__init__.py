@@ -32,7 +32,7 @@ from simple_tls.tls.connection import TLSConnection
 from simple_tls.tls.constants import (
     AlertDescription,
     Authentication,
-    CertificateCompressionAlgorithm,
+    CertificateCompression,
     CipherSuite,
     HashAlgorithm,
     KeyExchange,
@@ -67,7 +67,7 @@ __all__ = [
     "AlertDescription",
     "Authentication",
     "BasePrivateKey",
-    "CertificateCompressionAlgorithm",
+    "CertificateCompression",
     "CipherSuite",
     "ClientHelloInfo",
     "Credential",

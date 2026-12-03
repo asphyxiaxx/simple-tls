@@ -28,7 +28,7 @@ from simple_tls.codec import ParseError, Parser, Writer
 from simple_tls.compression import ZLIB, ZSTD, Brotli
 from simple_tls.crypto.utils import int_to_bytes
 from simple_tls.tls.constants import (
-    CertificateCompressionAlgorithm,
+    CertificateCompression,
     CertificateStatusType,
     HandshakeType,
 )
@@ -514,11 +514,11 @@ class CompressedCertificate(HandshakeMessage):
     ) -> CompressedCertificate:
         data = certificate.to_bytes()
 
-        if compression == CertificateCompressionAlgorithm.ZLIB:
+        if compression == CertificateCompression.ZLIB:
             compressed_data = ZLIB.compress(data)
-        elif compression == CertificateCompressionAlgorithm.BROTLI:
+        elif compression == CertificateCompression.BROTLI:
             compressed_data = Brotli.compress(data)
-        elif compression == CertificateCompressionAlgorithm.ZSTD:
+        elif compression == CertificateCompression.ZSTD:
             compressed_data = ZSTD.compress(data)
         else:
             raise ValueError("invalid compression method")
@@ -534,11 +534,11 @@ class CompressedCertificate(HandshakeMessage):
         compress_data = self.compressed_data
         expected_len = self.length
 
-        if compression == CertificateCompressionAlgorithm.ZLIB:
+        if compression == CertificateCompression.ZLIB:
             cert_bytes = ZLIB.decompress(compress_data, expected_len)
-        elif compression == CertificateCompressionAlgorithm.BROTLI:
+        elif compression == CertificateCompression.BROTLI:
             cert_bytes = Brotli.decompress(compress_data, expected_len)
-        elif compression == CertificateCompressionAlgorithm.ZSTD:
+        elif compression == CertificateCompression.ZSTD:
             cert_bytes = ZSTD.decompress(compress_data, expected_len)
         else:
             raise ValueError("invalid compression method")

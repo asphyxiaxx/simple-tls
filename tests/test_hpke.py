@@ -1,5 +1,6 @@
 import itertools
 import json
+import os
 from binascii import unhexlify
 from unittest.mock import patch
 
@@ -7,16 +8,16 @@ import pytest
 
 from simple_tls.crypto.hpke import _AEADS, _KDFS, _KEMS, Mode, create_suite
 
-from .utils import load
-
 KEMS = list(_KEMS.values())
 CIPHER_SUITES = list(itertools.product(_KEMS, _KDFS, _AEADS))
 
 
 @pytest.fixture(scope="module")
 def test_vectors():
-    """loads the JSON once and passes it to any test that asks for it"""
-    return json.loads(load("test_vectors", "hpke.json"))
+    path = os.path.join(os.path.dirname(__file__), "test_vectors", "hpke.json")
+    with open(path) as fp:
+        data = fp.read()
+    return json.loads(data)
 
 
 @pytest.mark.parametrize("kem", KEMS)

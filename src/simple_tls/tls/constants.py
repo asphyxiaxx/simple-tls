@@ -21,9 +21,7 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass
-
-from simple_tls.compression import ZLIB, ZSTD, Brotli
+from dataclasses import dataclass, field
 
 TLS11_DOWNGRADE_SENTINEL = b"DOWNGRD\x00"
 TLS12_DOWNGRADE_SENTINEL = b"DOWNGRD\x01"
@@ -51,17 +49,69 @@ GREASES = (
     0xFAFA,
 )
 
-UNSPECIFIED = -1
+
+class Symmetric(enum.IntEnum):
+    NULL = enum.auto()
+    RC4_128 = enum.auto()
+    TRIPLE_DES_EDE_CBC = enum.auto()
+    AES_128_CBC = enum.auto()
+    AES_256_CBC = enum.auto()
+    AES_128_GCM = enum.auto()
+    AES_256_GCM = enum.auto()
+    CHACHA20_POLY1305 = enum.auto()
+    CHACHA20_DRAFT_00 = enum.auto()
+    AES_128_CCM = enum.auto()
+    AES_256_CCM = enum.auto()
+    AES_128_CCM_8 = enum.auto()
+    AES_256_CCM_8 = enum.auto()
 
 
-def _sigscheme(hashalg: int, sigalg: int) -> int:
-    return hashalg << 8 | sigalg
+class KeyExchange(enum.IntEnum):
+    RSA = enum.auto()
+    DHE = enum.auto()
+    ECDHE = enum.auto()
+    ECDHE_MLKEM = enum.auto()
+    NONE = enum.auto()
+
+
+class Authentication(enum.IntEnum):
+    RSA = enum.auto()
+    DSS = enum.auto()
+    ECDSA = enum.auto()
+    ANON = enum.auto()
+    NONE = enum.auto()
+
+
+class SignatureType(enum.IntEnum):
+    RSA_PKCS1 = enum.auto()
+    RSA_PSS_RSAE = enum.auto()
+    RSA_PSS_PSS = enum.auto()
+    DSA = enum.auto()
+    ECDSA = enum.auto()
+    EDDSA = enum.auto()
+
+
+# TLS constants
 
 
 class TLSEnum(enum.Enum):
     """
     Base class
     """
+
+
+class Compression(int, TLSEnum):
+    NULL = 0
+
+
+class TLSVersion(int, TLSEnum):
+    TLSv1 = 769
+    TLSv1_1 = 770
+    TLSv1_2 = 771
+    TLSv1_3 = 772
+    DTLSv1 = 0xFEFF
+    DTLSv1_2 = 0xFEFD
+    DTLSv1_3 = 0xFE37
 
 
 class ContentType(int, TLSEnum):
@@ -171,11 +221,6 @@ class AlertDescription(int, TLSEnum):
     USER_CANCELLED = 90
 
 
-class CertificateType(int, TLSEnum):
-    X509 = 0
-    OPENPGP = 1
-
-
 class ClientCertificateType(int, TLSEnum):
     RSA_SIGN = 1
     DSS_SIGN = 2
@@ -192,7 +237,7 @@ class CertificateStatusType(int, TLSEnum):
     OCSP = 1
 
 
-class CertificateCompressionAlgorithm(int, TLSEnum):
+class CertificateCompression(int, TLSEnum):
     """
     See RFC 8879.
     """
@@ -200,10 +245,6 @@ class CertificateCompressionAlgorithm(int, TLSEnum):
     ZLIB = 1
     BROTLI = 2
     ZSTD = 3
-
-
-class Compression(int, TLSEnum):
-    NULL = 0
 
 
 class ECCurveType(int, TLSEnum):
@@ -217,41 +258,13 @@ class ECCurveType(int, TLSEnum):
 
 
 class ECPointFormat(int, TLSEnum):
+    """
+    See RFC4492.
+    """
+
     UNCOMPRESSED = 0
     ASNIX962_COMPRESSED_PRIME = 1
     ASN1X962_COMPRESSED_CHAR2 = 2
-
-
-class KeyUpdateMessageType(int, TLSEnum):
-    """
-    See RFC 8446.
-    """
-
-    UPDATE_NOT_REQUESTED = 0
-    UPDATE_REQUESTED = 1
-
-
-class NamedGroup(int, TLSEnum):
-    # RFC4492
-    SECP192R1 = 19
-    SECP224R1 = 21
-    SECP256R1 = 23
-    SECP384R1 = 24
-    SECP521R1 = 25
-
-    # RFC7919
-    FFDHE2048 = 256
-    FFDHE3072 = 257
-    FFDHE4096 = 258
-    FFDHE6144 = 259
-    FFDHE8192 = 260
-
-    # draft
-    X25519 = 29
-    X448 = 30
-    SECP256R1MLKEM768 = 0x11EB
-    X25519MLKEM768 = 0x11EC
-    SECP384R1MLKEM1024 = 0x11ED
 
 
 class NameType(int, TLSEnum):
@@ -271,11 +284,6 @@ class HashAlgorithm(int, TLSEnum):
     INTRINSIC = 8
 
 
-class PSKKeyExchangeMode(int, TLSEnum):
-    PSK_KE = 0
-    PSK_DHE_KE = 1
-
-
 class SignatureAlgorithm(int, TLSEnum):
     ANONYMOUS = 0
     RSA = 1
@@ -286,8 +294,7 @@ class SignatureAlgorithm(int, TLSEnum):
     ED25519 = 7
     ED448 = 8
 
-    # RFC 8446
-    # RFC 8447
+    # RFC 8446 / RFC 8447
     RSA_PSS_RSAE_SHA256 = 4
     RSA_PSS_RSAE_SHA384 = 5
     RSA_PSS_RSAE_SHA512 = 6
@@ -296,83 +303,480 @@ class SignatureAlgorithm(int, TLSEnum):
     RSA_PSS_PSS_SHA512 = 11
 
 
-class SignatureScheme(int, TLSEnum):
-    # ruff: disable[E501]
-    # fmt: off
+class PSKKeyExchangeMode(int, TLSEnum):
+    """
+    See RFC 8446.
+    """
 
-    RSA_MD5 = _sigscheme(HashAlgorithm.MD5, SignatureAlgorithm.RSA)
-
-    RSA_PKCS1_SHA1 = _sigscheme(HashAlgorithm.SHA1, SignatureAlgorithm.RSA)
-    RSA_PKCS1_SHA224 = _sigscheme(HashAlgorithm.SHA224, SignatureAlgorithm.RSA)
-    RSA_PKCS1_SHA256 = _sigscheme(HashAlgorithm.SHA256, SignatureAlgorithm.RSA)
-    RSA_PKCS1_SHA384 = _sigscheme(HashAlgorithm.SHA384, SignatureAlgorithm.RSA)
-    RSA_PKCS1_SHA512 = _sigscheme(HashAlgorithm.SHA512, SignatureAlgorithm.RSA)
-
-    RSA_PSS_RSAE_SHA256 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_RSAE_SHA256)
-    RSA_PSS_RSAE_SHA384 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_RSAE_SHA384)
-    RSA_PSS_RSAE_SHA512 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_RSAE_SHA512)
-    RSA_PSS_PSS_SHA256 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_PSS_SHA256)
-    RSA_PSS_PSS_SHA384 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_PSS_SHA384)
-    RSA_PSS_PSS_SHA512 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_PSS_SHA512)
-
-    DSA_SHA1 = _sigscheme(HashAlgorithm.SHA1, SignatureAlgorithm.DSA)
-    DSA_SHA224 = _sigscheme(HashAlgorithm.SHA224, SignatureAlgorithm.DSA)
-    DSA_SHA256 = _sigscheme(HashAlgorithm.SHA256, SignatureAlgorithm.DSA)
-    DSA_SHA384 = _sigscheme(HashAlgorithm.SHA384, SignatureAlgorithm.DSA)
-    DSA_SHA512 = _sigscheme(HashAlgorithm.SHA512, SignatureAlgorithm.DSA)
-
-    ECDSA_SHA1 = _sigscheme(HashAlgorithm.SHA1, SignatureAlgorithm.ECDSA)
-    ECDSA_SHA224 = _sigscheme(HashAlgorithm.SHA224, SignatureAlgorithm.ECDSA)
-    ECDSA_SECP256R1_SHA256 = _sigscheme(HashAlgorithm.SHA256, SignatureAlgorithm.ECDSA)
-    ECDSA_SECP384R1_SHA384 = _sigscheme(HashAlgorithm.SHA384, SignatureAlgorithm.ECDSA)
-    ECDSA_SECP521R1_SHA512 = _sigscheme(HashAlgorithm.SHA512, SignatureAlgorithm.ECDSA)
-
-    ED25519 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.ED25519)
-    ED448 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.ED448)
-
-    # fmt: on
-    # ruff: enable[E501]
+    PSK_KE = 0
+    PSK_DHE_KE = 1
 
 
-class TLSVersion(int, TLSEnum):
-    TLSv1 = 769
-    TLSv1_1 = 770
-    TLSv1_2 = 771
-    TLSv1_3 = 772
-    DTLSv1 = 0xFEFF
-    DTLSv1_2 = 0xFEFD
-    DTLSv1_3 = 0xFE37
+class KeyUpdateMessageType(int, TLSEnum):
+    """
+    See RFC 8446.
+    """
+
+    UPDATE_NOT_REQUESTED = 0
+    UPDATE_REQUESTED = 1
 
 
-class Symmetric(enum.IntEnum):
-    NULL = enum.auto()
-    RC4_128 = enum.auto()
-    TRIPLE_DES_EDE_CBC = enum.auto()
-    AES_128_CBC = enum.auto()
-    AES_256_CBC = enum.auto()
-    AES_128_GCM = enum.auto()
-    AES_256_GCM = enum.auto()
-    CHACHA20_POLY1305 = enum.auto()
-    CHACHA20_DRAFT_00 = enum.auto()
-    AES_128_CCM = enum.auto()
-    AES_256_CCM = enum.auto()
-    AES_128_CCM_8 = enum.auto()
-    AES_256_CCM_8 = enum.auto()
+class HpkeKdfId(int, TLSEnum):
+    HKDF_SHA256 = 0x0001
+    HKDF_SHA384 = 0x0002
+    HKDF_SHA512 = 0x0003
 
 
-class KeyExchange(enum.IntEnum):
-    RSA = enum.auto()
-    DHE = enum.auto()
-    ECDHE = enum.auto()
-    NONE = enum.auto()
+class HpkeAeadId(int, TLSEnum):
+    AES_128_GCM = 0x0001
+    AES_256_GCM = 0x0002
+    CHACHA20_POLY1305 = 0x0003
 
 
-class Authentication(enum.IntEnum):
-    RSA = enum.auto()
-    DSS = enum.auto()
-    ECDSA = enum.auto()
-    ANON = enum.auto()
-    NONE = enum.auto()
+class HpkeKemId(int, TLSEnum):
+    DHKEM_P256_HKDF_SHA256 = 0x0010
+    DHKEM_P384_HKDF_SHA384 = 0x0011
+    DHKEM_P512_HKDF_SHA512 = 0x0012
+    DHKEM_X25519_HKDF_SHA256 = 0x0020
+
+
+class ECHClientHelloType(int, TLSEnum):
+    OUTER = 0
+    INNER = 1
+
+
+@dataclass(frozen=True)
+class _SigScheme:
+    hash_algorithm: int
+    signature_algorithm: int
+    minimum_version: int
+    maximum_version: int
+    signature_type: SignatureType
+    digest: HashAlgorithm | None
+    id: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        id = (self.hash_algorithm << 8) | self.signature_algorithm
+        object.__setattr__(self, "id", id)
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _SigScheme):
+            return self.id == other.id
+        return self.id == other
+
+
+class SignatureScheme(TLSEnum):
+    RSA_MD5 = _SigScheme(
+        hash_algorithm=HashAlgorithm.MD5,
+        signature_algorithm=SignatureAlgorithm.RSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.RSA_PKCS1,
+        digest=HashAlgorithm.MD5,
+    )
+
+    RSA_PKCS1_SHA1 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA1,
+        signature_algorithm=SignatureAlgorithm.RSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.RSA_PKCS1,
+        digest=HashAlgorithm.SHA1,
+    )
+
+    RSA_PKCS1_SHA224 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA224,
+        signature_algorithm=SignatureAlgorithm.RSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.RSA_PKCS1,
+        digest=HashAlgorithm.SHA224,
+    )
+
+    RSA_PKCS1_SHA256 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA256,
+        signature_algorithm=SignatureAlgorithm.RSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.RSA_PKCS1,
+        digest=HashAlgorithm.SHA256,
+    )
+
+    RSA_PKCS1_SHA384 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA384,
+        signature_algorithm=SignatureAlgorithm.RSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.RSA_PKCS1,
+        digest=HashAlgorithm.SHA384,
+    )
+
+    RSA_PKCS1_SHA512 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA512,
+        signature_algorithm=SignatureAlgorithm.RSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.RSA_PKCS1,
+        digest=HashAlgorithm.SHA512,
+    )
+
+    RSA_PSS_RSAE_SHA256 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA256,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.RSA_PSS_RSAE,
+        digest=HashAlgorithm.SHA256,
+    )
+
+    RSA_PSS_RSAE_SHA384 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA384,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.RSA_PSS_RSAE,
+        digest=HashAlgorithm.SHA384,
+    )
+
+    RSA_PSS_RSAE_SHA512 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA512,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.RSA_PSS_RSAE,
+        digest=HashAlgorithm.SHA512,
+    )
+
+    RSA_PSS_PSS_SHA256 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA256,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.RSA_PSS_PSS,
+        digest=HashAlgorithm.SHA256,
+    )
+
+    RSA_PSS_PSS_SHA384 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA384,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.RSA_PSS_PSS,
+        digest=HashAlgorithm.SHA384,
+    )
+
+    RSA_PSS_PSS_SHA512 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA512,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.RSA_PSS_PSS,
+        digest=HashAlgorithm.SHA512,
+    )
+
+    DSA_SHA1 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA1,
+        signature_algorithm=SignatureAlgorithm.DSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.DSA,
+        digest=HashAlgorithm.SHA1,
+    )
+
+    DSA_SHA224 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA224,
+        signature_algorithm=SignatureAlgorithm.DSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.DSA,
+        digest=HashAlgorithm.SHA224,
+    )
+
+    DSA_SHA256 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA256,
+        signature_algorithm=SignatureAlgorithm.DSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.DSA,
+        digest=HashAlgorithm.SHA256,
+    )
+
+    DSA_SHA384 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA384,
+        signature_algorithm=SignatureAlgorithm.DSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.DSA,
+        digest=HashAlgorithm.SHA384,
+    )
+
+    DSA_SHA512 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA512,
+        signature_algorithm=SignatureAlgorithm.DSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.DSA,
+        digest=HashAlgorithm.SHA512,
+    )
+
+    ECDSA_SHA1 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA1,
+        signature_algorithm=SignatureAlgorithm.ECDSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.ECDSA,
+        digest=HashAlgorithm.SHA1,
+    )
+
+    ECDSA_SHA224 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA224,
+        signature_algorithm=SignatureAlgorithm.ECDSA,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        signature_type=SignatureType.ECDSA,
+        digest=HashAlgorithm.SHA224,
+    )
+
+    ECDSA_SECP256R1_SHA256 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA256,
+        signature_algorithm=SignatureAlgorithm.ECDSA,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.ECDSA,
+        digest=HashAlgorithm.SHA256,
+    )
+
+    ECDSA_SECP384R1_SHA384 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA384,
+        signature_algorithm=SignatureAlgorithm.ECDSA,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.ECDSA,
+        digest=HashAlgorithm.SHA384,
+    )
+
+    ECDSA_SECP521R1_SHA512 = _SigScheme(
+        hash_algorithm=HashAlgorithm.SHA512,
+        signature_algorithm=SignatureAlgorithm.ECDSA,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.ECDSA,
+        digest=HashAlgorithm.SHA512,
+    )
+
+    ED25519 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.ED25519,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.EDDSA,
+        digest=None,
+    )
+
+    ED448 = _SigScheme(
+        hash_algorithm=HashAlgorithm.INTRINSIC,
+        signature_algorithm=SignatureAlgorithm.ED448,
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        signature_type=SignatureType.EDDSA,
+        digest=None,
+    )
+
+    @property
+    def id(self) -> int:
+        return self.value.id
+
+    @property
+    def minimum_version(self) -> int:
+        return self.value.minimum_version
+
+    @property
+    def maximum_version(self) -> int:
+        return self.value.maximum_version
+
+    @property
+    def signature_algorithm(self) -> int:
+        return self.value.signature_algorithm
+
+    @property
+    def hash_algorithm(self) -> int:
+        return self.value.hash_algorithm
+
+    @property
+    def signature_type(self) -> SignatureType:
+        return self.value.signature_type
+
+    @property
+    def digest(self) -> HashAlgorithm | None:
+        return self.value.digest
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, SignatureScheme):
+            return self.id == other.id
+        return self.id == other
+
+    def __repr__(self) -> str:
+        return f"<SignatureScheme.{self.name}: {self.id}>"
+
+
+@dataclass(frozen=True)
+class _Group:
+    id: int
+    minimum_version: int
+    maximum_version: int
+    kea: KeyExchange
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _Group):
+            return self.id == other.id
+        return self.id == other
+
+
+class NamedGroup(TLSEnum):
+    # RFC 4492 / RFC 8422 NIST curves
+    SECP192R1 = _Group(
+        id=19,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        kea=KeyExchange.ECDHE,
+    )
+
+    SECP224R1 = _Group(
+        id=21,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        kea=KeyExchange.ECDHE,
+    )
+
+    SECP256R1 = _Group(
+        id=23,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    )
+
+    SECP384R1 = _Group(
+        id=24,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    )
+
+    SECP521R1 = _Group(
+        id=25,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    )
+
+    # RFC 8422 classical X25519 / X448
+    X25519 = _Group(
+        id=29,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    )
+
+    X448 = _Group(
+        id=30,
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    )
+
+    # RFC 7919 FFDHE groups
+    FFDHE2048 = _Group(
+        id=256,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    )
+
+    FFDHE3072 = _Group(
+        id=257,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    )
+
+    FFDHE4096 = _Group(
+        id=258,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    )
+
+    FFDHE6144 = _Group(
+        id=259,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    )
+
+    FFDHE8192 = _Group(
+        id=260,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    )
+
+    # Post-quantum / hybrid KEM groups
+    SECP256R1MLKEM768 = _Group(
+        id=0x11EB,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE_MLKEM,
+    )
+
+    X25519MLKEM768 = _Group(
+        id=0x11EC,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE_MLKEM,
+    )
+
+    SECP384R1MLKEM1024 = _Group(
+        id=0x11ED,
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE_MLKEM,
+    )
+
+    @property
+    def id(self) -> int:
+        return self.value.id
+
+    @property
+    def minimum_version(self) -> int:
+        return self.value.minimum_version
+
+    @property
+    def maximum_version(self) -> int:
+        return self.value.maximum_version
+
+    @property
+    def kea(self) -> KeyExchange:
+        return self.value.kea
+
+    def __hash__(self) -> int:
+        return hash(self.id)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, NamedGroup):
+            return self.id == other.id
+        return self.id == other
+
+    def __repr__(self) -> str:
+        return f"<NamedGroup.{self.name}: {self.id}>"
 
 
 @dataclass(frozen=True)
@@ -1440,121 +1844,3 @@ class CipherSuite(TLSEnum):
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
     )
-
-
-class ECHClientHelloType(int, TLSEnum):
-    OUTER = 0
-    INNER = 1
-
-
-class HpkeKdfId(int, TLSEnum):
-    HKDF_SHA256 = 0x0001
-    HKDF_SHA384 = 0x0002
-    HKDF_SHA512 = 0x0003
-
-
-class HpkeAeadId(int, TLSEnum):
-    AES_128_GCM = 0x0001
-    AES_256_GCM = 0x0002
-    CHACHA20_POLY1305 = 0x0003
-
-
-class HpkeKemId(int, TLSEnum):
-    DHKEM_P256_HKDF_SHA256 = 0x0010
-    DHKEM_P384_HKDF_SHA384 = 0x0011
-    DHKEM_P512_HKDF_SHA512 = 0x0012
-    DHKEM_X25519_HKDF_SHA256 = 0x0020
-
-
-# TLS version
-
-TLS_VERSIONS = (
-    TLSVersion.TLSv1,
-    TLSVersion.TLSv1_1,
-    TLSVersion.TLSv1_2,
-    TLSVersion.TLSv1_3,
-)
-
-# Signature algorithms
-
-ECDSA_SIGNATURE_ALGORITHMS = (
-    SignatureScheme.ECDSA_SHA224,
-    SignatureScheme.ECDSA_SHA1,
-    SignatureScheme.ECDSA_SECP521R1_SHA512,
-    SignatureScheme.ECDSA_SECP384R1_SHA384,
-    SignatureScheme.ECDSA_SECP256R1_SHA256,
-)
-DSA_SIGNATURE_ALGORITHMS = (
-    SignatureScheme.DSA_SHA512,
-    SignatureScheme.DSA_SHA384,
-    SignatureScheme.DSA_SHA256,
-    SignatureScheme.DSA_SHA224,
-    SignatureScheme.DSA_SHA1,
-)
-RSA_PKCS1_SIGNATURE_ALGORITHMS = (
-    SignatureScheme.RSA_PKCS1_SHA512,
-    SignatureScheme.RSA_PKCS1_SHA384,
-    SignatureScheme.RSA_PKCS1_SHA256,
-    SignatureScheme.RSA_PKCS1_SHA224,
-    SignatureScheme.RSA_PKCS1_SHA1,
-)
-RSA_PSS_RSAE_SIGNATURE_ALGORITHMS = (
-    SignatureScheme.RSA_PSS_RSAE_SHA512,
-    SignatureScheme.RSA_PSS_RSAE_SHA384,
-    SignatureScheme.RSA_PSS_RSAE_SHA256,
-)
-RSA_PSS_PSS_SIGNATURE_ALGORITHMS = (
-    SignatureScheme.RSA_PSS_PSS_SHA512,
-    SignatureScheme.RSA_PSS_PSS_SHA384,
-    SignatureScheme.RSA_PSS_PSS_SHA256,
-)
-RSA_SIGNATURE_ALGORITHMS = (
-    RSA_PKCS1_SIGNATURE_ALGORITHMS
-    + RSA_PSS_RSAE_SIGNATURE_ALGORITHMS
-    + RSA_PSS_PSS_SIGNATURE_ALGORITHMS
-)
-EDDSA_SIGNATURE_ALGORITHMS = (
-    SignatureScheme.ED25519,
-    SignatureScheme.ED448,
-)
-SIGNATURE_ALGORITHMS = (
-    RSA_SIGNATURE_ALGORITHMS
-    + DSA_SIGNATURE_ALGORITHMS
-    + ECDSA_SIGNATURE_ALGORITHMS
-    + EDDSA_SIGNATURE_ALGORITHMS
-)
-
-# Groups
-
-ECC_GROUPS = (
-    NamedGroup.SECP192R1,
-    NamedGroup.SECP224R1,
-    NamedGroup.SECP256R1,
-    NamedGroup.SECP384R1,
-    NamedGroup.SECP521R1,
-    NamedGroup.X25519,
-    NamedGroup.X448,
-)
-FFDHE_GROUPS = (
-    NamedGroup.FFDHE2048,
-    NamedGroup.FFDHE3072,
-    NamedGroup.FFDHE4096,
-    NamedGroup.FFDHE6144,
-    NamedGroup.FFDHE8192,
-)
-KEM_GROUPS = (
-    NamedGroup.SECP256R1MLKEM768,
-    NamedGroup.X25519MLKEM768,
-    NamedGroup.SECP384R1MLKEM1024,
-)
-SUPPORTED_GROUPS = ECC_GROUPS + FFDHE_GROUPS + KEM_GROUPS
-
-# Certificate compression algorithmms
-
-CERTIFICATE_COMPRESSIONS: tuple[int, ...] = ()
-if ZLIB.SUPPORTED:
-    CERTIFICATE_COMPRESSIONS += (CertificateCompressionAlgorithm.ZLIB,)
-if ZSTD.SUPPORTED:
-    CERTIFICATE_COMPRESSIONS += (CertificateCompressionAlgorithm.ZSTD,)
-if Brotli.SUPPORTED:
-    CERTIFICATE_COMPRESSIONS += (CertificateCompressionAlgorithm.BROTLI,)

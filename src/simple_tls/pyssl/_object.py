@@ -322,6 +322,7 @@ class SSLObject(_ssl.SSLObject):
     ) -> None:
         if self._sni_callback is None:
             return
+
         sni = bytes_to_str(info.server_name)
         alert_description = self._sni_callback(self, sni, self.context)
         config = self.context._config_data()
@@ -347,10 +348,8 @@ class SSLObject(_ssl.SSLObject):
         except tls.TLSError as exc:
             raise SSLError(exc) from exc
         finally:
-            try:
-                outgoing_data = self._sslobj.bio_read(-1)
-            except tls.TLSWantReadError:
-                outgoing_data = b""
-
-            if outgoing_data:
+            while True:
+                outgoing_data = self._sslobj.bio_read(65535)
+                if not outgoing_data:
+                    break
                 self._outgoing.write(outgoing_data)

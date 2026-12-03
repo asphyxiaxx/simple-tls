@@ -48,10 +48,6 @@ from simple_tls.tls.alerts import (
 )
 from simple_tls.tls.config import Credential, ECHKey, TLSConfiguration
 from simple_tls.tls.constants import (
-    DSA_SIGNATURE_ALGORITHMS,
-    ECDSA_SIGNATURE_ALGORITHMS,
-    EDDSA_SIGNATURE_ALGORITHMS,
-    RSA_SIGNATURE_ALGORITHMS,
     TLS11_DOWNGRADE_SENTINEL,
     TLS12_DOWNGRADE_SENTINEL,
     TLS13_HRR_SENTINEL,
@@ -68,7 +64,10 @@ from simple_tls.tls.constants import (
     HandshakeType,
     KeyExchange,
     KeyUpdateMessageType,
+    NamedGroup,
     PSKKeyExchangeMode,
+    SignatureScheme,
+    SignatureType,
     Symmetric,
     TLSVersion,
 )
@@ -125,6 +124,7 @@ from simple_tls.tls.keyexchange import (
     DHParameters,
     ECDHKeyExchange,
     FFDHKeyExchange,
+    get_key_exchange,
 )
 from simple_tls.tls.messages import (
     CertificateRequest,
@@ -175,7 +175,7 @@ class ClientHelloInfo:
     supported_versions: Sequence[int] | None
     """List of supported TLS protocol versions offered."""
 
-    signature_algorithms: Sequence[int] | None
+    signature_schemes: Sequence[int] | None
     """List of supported cryptographic signature algorithms offered."""
 
     supported_groups: Sequence[int] | None
@@ -218,50 +218,49 @@ class TLSHandshakeServer(TLSHandshake):
         configuration: TLSConfiguration,
         client_hello_callback: ClientHelloCallback | None = None,
     ) -> None:
-        # Initialization
         super().__init__(configuration)
-        self._client_hello_callback = client_hello_callback
 
-        # Configurations
-        self._enable_etm: bool = configuration.encrypt_then_mac
-        self._enable_ems: bool = configuration.extended_master_secret
-        self._enable_pha: bool = configuration.post_handshake_auth
-        self._enable_early_data: bool = configuration.early_data
-        self._ticket_max_early_data: int = configuration.max_early_data_size
+        # Configuration
+        self._client_hello_callback = client_hello_callback
+        self._verify_mode: VerifyMode = configuration.verify_mode
         self._dh_parameters: DHParameters | None = configuration.dh_parameters
         self._ech_keys: tuple[ECHKey, ...] = (
             tuple(configuration.ech_keys)
             if configuration.ech_keys is not None
             else ()
         )
+        self._enable_etm: bool = configuration.encrypt_then_mac
+        self._enable_ems: bool = configuration.extended_master_secret
+        self._enable_pha: bool = configuration.post_handshake_auth
+        self._enable_early_data: bool = configuration.early_data
+        self._ticket_max_early_data: int = configuration.max_early_data_size
 
-        # Temporary State
+        # Handshake & connection state
         self._state = ServerState.START_ACCEPT
         self._extensions_recv: set[int] = set()
         self._server_version: int | None = None
+        self._public_server_name: bytes | None = None
+        self._ack_server_name: bool = False
+        self._cookie: bytes | None = None
+        self._group: NamedGroup | None = None
+        self._group_hrr: NamedGroup | None = None
+        self._psk_index: int | None = None
         self._npn_expected: bool = False
         self._ticket_expected: bool = False
         self._certificate_requested: bool = False
-        self._cookie: bytes | None = None
+        self._post_handshake_auth: bool = False
+        self._credential: Credential | None = configuration.credential
         self._pre_shared_key: _PreSharedKey | None = None
         self._key_exchange: BaseKeyExchange | None = None
         self._ech_context: ECHContext | None = None
-        self._public_server_name: bytes | None = None
-        self._ack_server_name: bool = False
+        self._signing_signature_scheme: SignatureScheme | None = None
+        self._certificate_compression: int | None = None
 
-        # Peer item
+        # Peer state
         self._peer_cipher_suites: tuple[int, ...] | None = None
-        self._peer_signature_algorithms: tuple[int, ...] | None = None
+        self._peer_signature_schemes: tuple[int, ...] | None = None
         self._peer_supported_groups: tuple[int, ...] | None = None
         self._peer_key: bytes | None = None
-
-        # Negotiated variable
-        self._psk_index: int | None = None
-        self._group_id: int | None = None
-        self._group_id_hrr: int | None = None
-        self._signing_signature_algorithm: int | None = None
-        self._post_handshake_auth: bool = False
-        self._certificate_compression: int | None = None
 
         # ruff: disable[E501]
         self._handle_dispatch = {
@@ -373,9 +372,6 @@ class TLSHandshakeServer(TLSHandshake):
         extensions = client_hello.extensions
 
         # Supported versions
-        supported_versions = range(
-            self._maximum_version, self._minimum_version - 1, -1
-        )
         supported_vers_ext = extensions.get(SupportedVersionsClientExtension)
         if supported_vers_ext is not None:
             peer_supported_versions = tuple(supported_vers_ext.data)
@@ -388,6 +384,9 @@ class TLSHandshakeServer(TLSHandshake):
                 range(client_hello.version, self._minimum_version - 1, -1)
             )
 
+        supported_versions = range(
+            self._maximum_version, self._minimum_version - 1, -1
+        )
         version = negotiate(
             supported_versions,
             client_versions,
@@ -403,18 +402,10 @@ class TLSHandshakeServer(TLSHandshake):
             raise AlertInappropriateFallback("inappropriate fallback detected")
 
         # Compression methods
-        compression_methods_ok = True
-        if version >= TLSVersion.TLSv1_3:
-            if (
-                len(client_hello.compression_methods) != 1
-                and client_hello.compression_methods[0] != Compression.NULL
-            ):
-                compression_methods_ok = False
-        else:
-            if Compression.NULL not in client_hello.compression_methods:
-                compression_methods_ok = False
-
-        if not compression_methods_ok:
+        if Compression.NULL not in client_hello.compression_methods or (
+            version >= TLSVersion.TLSv1_3
+            and len(client_hello.compression_methods) != 1
+        ):
             raise AlertIllegalParameter("received invalid compression methods")
 
         # Cipher suites
@@ -423,9 +414,7 @@ class TLSHandshakeServer(TLSHandshake):
         # Signature algorithms
         signature_algorithms_ext = extensions.get(SignatureAlgorithmsExtension)
         if signature_algorithms_ext is not None:
-            self._peer_signature_algorithms = tuple(
-                signature_algorithms_ext.data
-            )
+            self._peer_signature_schemes = tuple(signature_algorithms_ext.data)
 
         # Supported groups
         supported_groups_ext = extensions.get(SupportedGroupsClientExtension)
@@ -452,7 +441,7 @@ class TLSHandshakeServer(TLSHandshake):
                 cipher_suites=self._peer_cipher_suites,
                 protocol_version=version,
                 supported_versions=peer_supported_versions,
-                signature_algorithms=self._peer_signature_algorithms,
+                signature_schemes=self._peer_signature_schemes,
                 supported_groups=self._peer_supported_groups,
                 alpn_protocols=peer_alpn_protocols,
             )
@@ -507,7 +496,7 @@ class TLSHandshakeServer(TLSHandshake):
         assert self._ech_status != ECHStatus.ACCEPTED
 
         version = self._version
-        supported_cipher_suites = self._cipher_suites
+        cipher_suites = self._cipher_suites
         peer_cipher_suites = self._peer_cipher_suites
         peer_supported_groups = self._peer_supported_groups
 
@@ -524,25 +513,16 @@ class TLSHandshakeServer(TLSHandshake):
             auth = Authentication.ANON
 
         supported_kea: set[KeyExchange] = set()
-
-        # Default to RSA key exchange if the server has a certificate
-        # configured
         if self._credential is not None:
             supported_kea.add(KeyExchange.RSA)
-
-        # Allow DHE key exchange if the server has DH parameters
-        # configured
         if self._dh_parameters is not None:
             supported_kea.add(KeyExchange.DHE)
-
-        # Allow ECDHE key exchange if the server has supported groups
-        # configured
-        group_id = negotiate(self._ecc_groups, peer_supported_groups)
-        if group_id is not None:
-            self._group_id = group_id
+        group = negotiate(self._legacy_groups, peer_supported_groups)
+        if group is not None:
+            self._group = group
             supported_kea.add(KeyExchange.ECDHE)
 
-        for cipher_suite in supported_cipher_suites:
+        for cipher_suite in cipher_suites:
             if (
                 cipher_suite.minimum_version
                 <= version
@@ -560,26 +540,30 @@ class TLSHandshakeServer(TLSHandshake):
             assert x509_cert is not None
             assert public_key is not None
 
-            default_sigalg, supported_sigalgs = self._get_pubkey_sigalgs(
-                version=version,
-                public_key=public_key,
-                public_key_oid=x509_cert.public_key_algorithm_oid,
-                supported_sigalgs=self._signing_signature_algorithms,
-            )
+            public_key_oid = x509_cert.public_key_algorithm_oid
             if (
                 version == TLSVersion.TLSv1_2
-                and self._peer_signature_algorithms is not None
+                and self._peer_signature_schemes is not None
             ):
-                self._signing_signature_algorithm = negotiate(
-                    supported_sigalgs,
-                    self._peer_signature_algorithms,
+                supported_sigschemes = self._filter_sigschemes(
+                    version=version,
+                    public_key=public_key,
+                    public_key_oid=public_key_oid,
+                    supported_sigschemes=self._signing_signature_schemes,
+                )
+                self._signing_signature_scheme = negotiate(
+                    supported_sigschemes,
+                    self._peer_signature_schemes,
                     AlertHandshakeFailure("no supported signature algorithm"),
                 )
             else:
-                if default_sigalg is None:
-                    raise AlertHandshakeFailure("certificate is unsupported")
-                self._signing_signature_algorithm = default_sigalg
+                self._verify_pubkey_oid(
+                    version,
+                    public_key_oid,
+                    AlertHandshakeFailure("provided credential not supported"),
+                )
 
+        # RFC 8446 Section 4.1.3
         if version < self._maximum_version:
             if version == TLSVersion.TLSv1_2:
                 sentinel = TLS12_DOWNGRADE_SENTINEL
@@ -615,6 +599,7 @@ class TLSHandshakeServer(TLSHandshake):
 
         if session is not None:
             assert session.secret
+
             self._session_reused = True
             self._ticket_expected = False
             self._session_id = client_hello.session_id
@@ -692,11 +677,11 @@ class TLSHandshakeServer(TLSHandshake):
         writer = Writer()
 
         if cipher_suite.kea == KeyExchange.ECDHE:
-            assert self._group_id is not None
-            self._key_exchange = ECDHKeyExchange(self._group_id)
+            assert self._group is not None
+            self._key_exchange = ECDHKeyExchange(self._group)
             key_share = self._key_exchange.generate_share()
             writer.write_int(ECCurveType.NAMED_CURVE, 1)
-            writer.write_int(self._group_id, 2)
+            writer.write_int(self._group.id, 2)
             writer.write_prefixed_bytes(key_share, 1)
         elif cipher_suite.kea == KeyExchange.DHE:
             assert self._dh_parameters is not None
@@ -709,17 +694,15 @@ class TLSHandshakeServer(TLSHandshake):
 
         if cipher_suite.auth != Authentication.ANON:
             assert self._credential is not None
-            assert self._signing_signature_algorithm is not None
 
             private_key = self._credential.private_key
             ske_data = writer.tobytes()
             data = self._client_random + self._server_random + ske_data
-            signature = private_key.sign(
-                data, self._signing_signature_algorithm
-            )
+            signature = private_key.sign(data, self._signing_signature_scheme)
 
             if version == TLSVersion.TLSv1_2:
-                writer.write_int(self._signing_signature_algorithm, 2)
+                assert self._signing_signature_scheme is not None
+                writer.write_int(self._signing_signature_scheme.id, 2)
             writer.write_prefixed_bytes(signature, 2)
 
         ske = ServerKeyExchange(writer.tobytes())
@@ -740,25 +723,28 @@ class TLSHandshakeServer(TLSHandshake):
 
             if version == TLSVersion.TLSv1_2:
                 cert_types = []
-                supported_sigalgs = set(self._signature_algorithms)
-                if supported_sigalgs.intersection(RSA_SIGNATURE_ALGORITHMS):
-                    cert_types.append(ClientCertificateType.RSA_SIGN)
-                if supported_sigalgs.intersection(DSA_SIGNATURE_ALGORITHMS):
-                    cert_types.append(ClientCertificateType.DSS_SIGN)
-                if supported_sigalgs.intersection(
-                    ECDSA_SIGNATURE_ALGORITHMS + EDDSA_SIGNATURE_ALGORITHMS
-                ):
-                    cert_types.append(ClientCertificateType.ECDSA_SIGN)
+                sigschemes = self._signature_schemes
+                sig_types = {s.signature_type for s in sigschemes}
 
+                if sig_types & {
+                    SignatureType.RSA_PKCS1,
+                    SignatureType.RSA_PSS_RSAE,
+                    SignatureType.RSA_PSS_PSS,
+                }:
+                    cert_types.append(ClientCertificateType.RSA_SIGN)
+                if sig_types & {SignatureType.ECDSA, SignatureType.EDDSA}:
+                    cert_types.append(ClientCertificateType.ECDSA_SIGN)
+                if SignatureType.DSA in sig_types:
+                    cert_types.append(ClientCertificateType.DSS_SIGN)
                 if not cert_types:
                     raise AlertInternalError(
-                        "no supported signing signature algorithms"
+                        "no supported signature algorithms"
                     )
 
                 cert_request = CertificateRequestTLS12(
                     certificate_types=cert_types,
                     certificate_authorities=cert_authorities,
-                    signature_algorithms=self._signature_algorithms,
+                    signature_algorithms=[s.id for s in sigschemes],
                 )
             else:
                 cert_types = [
@@ -910,7 +896,7 @@ class TLSHandshakeServer(TLSHandshake):
         self._process_certificate_verify(
             session=self._session,
             cert_verify=cert_verify,
-            supported_sigalgs=self._signature_algorithms,
+            supported_sigschemes=self._signature_schemes,
         )
         self.message_cb(Direction.READ, cert_verify)
         self._next_handshake()
@@ -1105,7 +1091,7 @@ class TLSHandshakeServer(TLSHandshake):
         else:
             if self._credential is None:
                 raise AlertHandshakeFailure("credential not provided")
-            if self._peer_signature_algorithms is None:
+            if self._peer_signature_schemes is None:
                 raise AlertMissingExtension(
                     "missing signature algorithms extension"
                 )
@@ -1116,15 +1102,15 @@ class TLSHandshakeServer(TLSHandshake):
             except (ValueError, TypeError) as exc:
                 raise AlertInternalError(str(exc)) from None
 
-            _, supported_sigalgs = self._get_pubkey_sigalgs(
+            supported_sigalgs = self._filter_sigschemes(
                 version=version,
                 public_key=public_key,
                 public_key_oid=x509_cert.public_key_algorithm_oid,
-                supported_sigalgs=self._signing_signature_algorithms,
+                supported_sigschemes=self._signing_signature_schemes,
             )
-            self._signing_signature_algorithm = negotiate(
+            self._signing_signature_scheme = negotiate(
                 supported_sigalgs,
-                self._peer_signature_algorithms,
+                self._peer_signature_schemes,
                 AlertHandshakeFailure("no supported signature algorithm"),
             )
 
@@ -1160,13 +1146,13 @@ class TLSHandshakeServer(TLSHandshake):
             # check if it is in client supported groups. If so, do a
             # Hello Retry Request else select key share from ecc curves
             # and dh groups
-            for group_id in self._supported_groups:
-                if group_id in shared_key_shares:
-                    self._group_id = group_id
-                    self._peer_key = shared_key_shares[group_id]
+            for group in self._supported_groups:
+                if group.id in shared_key_shares:
+                    self._group = group
+                    self._peer_key = shared_key_shares[group.id]
                     break
-                if group_id in self._peer_supported_groups:
-                    self._group_id_hrr = group_id
+                if group in self._peer_supported_groups:
+                    self._group_hrr = group
                     break
             else:
                 raise AlertHandshakeFailure("no supported key shares group")
@@ -1191,7 +1177,7 @@ class TLSHandshakeServer(TLSHandshake):
         self.message_cb(Direction.READ, client_hello)
         self._next_handshake()
 
-        if self._cookie is not None or self._group_id_hrr is not None:
+        if self._cookie is not None or self._group_hrr is not None:
             hrr = True
         else:
             hrr = False
@@ -1263,8 +1249,8 @@ class TLSHandshakeServer(TLSHandshake):
             extensions.append(CookieExtension(self._cookie))
 
         # Key share group
-        if self._group_id_hrr is not None:
-            extensions.append(KeyShareHRRExtension(self._group_id_hrr))
+        if self._group_hrr is not None:
+            extensions.append(KeyShareHRRExtension(self._group_hrr.id))
 
         if not extensions:
             raise AlertInternalError(
@@ -1374,12 +1360,12 @@ class TLSHandshakeServer(TLSHandshake):
         ):
             raise AlertIllegalParameter("received inconsistent client hello")
 
-        if self._group_id_hrr is None and self._cookie is None:
+        if self._group_hrr is None and self._cookie is None:
             raise AlertInternalError(
                 "no supported key share or cookie extension"
             )
 
-        if self._group_id_hrr is not None:
+        if self._group_hrr is not None:
             key_share_ext = extensions.get(KeyShareClientExtension)
             if key_share_ext is None:
                 raise AlertMissingExtension("missing key share extension")
@@ -1389,10 +1375,10 @@ class TLSHandshakeServer(TLSHandshake):
                 )
 
             key_share_entry = key_share_ext.key_shares[0]
-            if key_share_entry.group != self._group_id_hrr:
+            if key_share_entry.group != self._group_hrr:
                 raise AlertIllegalParameter("received invalid key share group")
 
-            self._group_id = self._group_id_hrr
+            self._group = self._group_hrr
             self._peer_key = key_share_entry.key_exchange
 
         if self._cookie is not None:
@@ -1457,10 +1443,10 @@ class TLSHandshakeServer(TLSHandshake):
         if self._psk_index is not None:
             extensions.append(PSKServerExtension(self._psk_index))
 
-        if self._group_id is not None:
+        if self._group is not None:
             assert self._peer_key is not None
             key = self._peer_key
-            kex = self._get_key_exchange(self._group_id)
+            kex = get_key_exchange(self._group)
             assert kex is not None
 
             try:
@@ -1470,7 +1456,7 @@ class TLSHandshakeServer(TLSHandshake):
                     "failed to generate key share and exchange key"
                 ) from exc
 
-            key_share_entry = KeyShareEntry(self._group_id, key_share)
+            key_share_entry = KeyShareEntry(self._group.id, key_share)
             extensions.append(KeyShareServerExtension(key_share_entry))
         else:
             shared_secret = None
@@ -1534,9 +1520,8 @@ class TLSHandshakeServer(TLSHandshake):
             extensions = Extensions()
 
             # Signature Algorithms
-            extensions.append(
-                SignatureAlgorithmsExtension(self._signature_algorithms)
-            )
+            sigalgs = [s.id for s in self._signature_schemes]
+            extensions.append(SignatureAlgorithmsExtension(sigalgs))
 
             # Certificate compression algorithm
             if self._certificate_compressions:
@@ -1553,7 +1538,7 @@ class TLSHandshakeServer(TLSHandshake):
             self._certificate_requested = True
 
         assert self._credential is not None
-        assert self._signing_signature_algorithm is not None
+        assert self._signing_signature_scheme is not None
 
         certificate = self._create_certificate_tls13(
             credential=self._credential,
@@ -1566,9 +1551,10 @@ class TLSHandshakeServer(TLSHandshake):
         data = self._key_schedule.certificate_verify_data(
             TLS13_SERVER_CONTEXT_STRING, self._transcript
         )
-        signature = private_key.sign(data, self._signing_signature_algorithm)
+        signature = private_key.sign(data, self._signing_signature_scheme)
+
         cert_verify = CertificateVerifyTLS12(
-            signature, self._signing_signature_algorithm
+            signature, self._signing_signature_scheme.id
         )
         self.message_cb(Direction.WRITE, cert_verify)
         self._add_message(cert_verify)
@@ -1717,7 +1703,7 @@ class TLSHandshakeServer(TLSHandshake):
         self._process_certificate_verify(
             session=self._session,
             cert_verify=cert_verify,
-            supported_sigalgs=self._signature_algorithms,
+            supported_sigschemes=self._signature_schemes,
         )
         self.message_cb(Direction.READ, cert_verify)
         self._next_handshake()

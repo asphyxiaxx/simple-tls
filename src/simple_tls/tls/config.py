@@ -32,6 +32,7 @@ from simple_tls.crypto import hpke, pem
 from simple_tls.crypto.utils import str_to_bytes
 from simple_tls.crypto.verification import Store
 from simple_tls.tls.constants import (
+    CertificateCompression,
     CipherSuite,
     NamedGroup,
     SignatureScheme,
@@ -200,7 +201,7 @@ class TLSConfiguration:
     )
     """List of supported cipher suites in order of preference."""
 
-    supported_groups: Sequence[int] | None = (
+    supported_groups: Sequence[NamedGroup] | None = (
         NamedGroup.X25519MLKEM768,
         NamedGroup.X25519,
         NamedGroup.SECP256R1,
@@ -209,7 +210,7 @@ class TLSConfiguration:
     """Supported key exchange groups (ECC / PQ-hybrid curves) in order of
     preference."""
 
-    signature_algorithms: Sequence[int] | None = (
+    signature_schemes: Sequence[SignatureScheme] | None = (
         SignatureScheme.ECDSA_SECP256R1_SHA256,
         SignatureScheme.RSA_PSS_RSAE_SHA256,
         SignatureScheme.RSA_PKCS1_SHA256,
@@ -222,7 +223,7 @@ class TLSConfiguration:
     """Supported signature and hash algorithms advertised to the peer for
     verifying handshake signatures, listed in order of preference"""
 
-    signing_signature_algorithms: Sequence[int] | None = (
+    signing_signature_schemes: Sequence[SignatureScheme] | None = (
         SignatureScheme.ECDSA_SECP256R1_SHA256,
         SignatureScheme.RSA_PSS_RSAE_SHA256,
         SignatureScheme.RSA_PKCS1_SHA256,
@@ -235,9 +236,8 @@ class TLSConfiguration:
     """Supported signature and hash algorithms used for local signing
     operations, listed in order of preference."""
 
-    certificate_compressions: Sequence[int] | None = None
-    """Supported algorithms for certificate compression
-    (e.g., zlib, brotli, zstd)."""
+    certificate_compressions: Sequence[CertificateCompression] | None = None
+    """Supported algorithms for certificate compression"""
 
     npn_protocols: Sequence[bytes] | None = None
     """Next Protocol Negotiation (NPN) protocol list (legacy)."""

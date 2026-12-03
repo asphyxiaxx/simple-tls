@@ -214,20 +214,13 @@ class TLSConnection:
         """
         if length < 0:
             raise ValueError("length cannot be negative number")
-        if length == 0:
-            return b""
-
         buf = self._out_buf
-
-        if not buf:
-            raise TLSWantReadError()
         if length >= len(buf):
             data = bytes(buf)
             buf.clear()
         else:
             data = bytes(buf[:length])
             del buf[:length]
-
         return data
 
     @overload

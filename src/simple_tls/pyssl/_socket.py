@@ -572,6 +572,7 @@ class SSLSocket(_ssl.SSLSocket):
     ) -> None:
         if self._sni_callback is None:
             return
+
         sni = bytes_to_str(info.server_name)
         alert_description = self._sni_callback(self, sni, self.context)
         config = self.context._config_data()
@@ -583,7 +584,6 @@ class SSLSocket(_ssl.SSLSocket):
         """
         Drive a TLS operation safely in non-blocking mode.
         """
-        # Always flush pending ciphertext first
         if self._pending_write:
             self._tls_send()
 
@@ -604,7 +604,6 @@ class SSLSocket(_ssl.SSLSocket):
                 self._tls_send()
                 raise SSLError(exc) from exc
 
-        # Flush any newly generated ciphertext
         self._tls_send()
 
         return result
@@ -622,31 +621,25 @@ class SSLSocket(_ssl.SSLSocket):
                 sent = socket.send(self, self._pending_write)
             except BlockingIOError:
                 raise SSLWantWriteError from None
-
             if sent == 0:
                 raise SSLEOFError("socket closed during TLS write")
-
             del self._pending_write[:sent]
 
         # Drain new ciphertext from TLS BIO
         while True:
-            try:
-                data = sslobj.bio_read(65535)
-            except tls.TLSWantReadError:
-                return
+            data = sslobj.bio_read(65535)
+            if not data:
+                break
 
             total_sent = 0
             while total_sent < len(data):
                 try:
                     sent = socket.send(self, data[total_sent:])
                 except BlockingIOError:
-                    # Store unsent portion
                     self._pending_write.extend(data[total_sent:])
                     raise SSLWantWriteError() from None
-
                 if sent == 0:
                     raise SSLEOFError("socket closed during TLS write")
-
                 total_sent += sent
 
     def _tls_recv(self) -> None:
@@ -659,7 +652,6 @@ class SSLSocket(_ssl.SSLSocket):
             data = socket.recv(self, 65535)
         except BlockingIOError:
             raise SSLWantReadError() from None
-
         if not data:
             raise SSLEOFError("connection closed")
         sslobj.bio_write(data)

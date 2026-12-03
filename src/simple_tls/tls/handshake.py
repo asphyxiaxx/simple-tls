@@ -56,23 +56,12 @@ from simple_tls.tls.alerts import (
 from simple_tls.tls.cipher import get_key_iv_lens
 from simple_tls.tls.config import Credential, TLSConfiguration
 from simple_tls.tls.constants import (
-    CERTIFICATE_COMPRESSIONS,
-    DSA_SIGNATURE_ALGORITHMS,
-    ECC_GROUPS,
-    ECDSA_SIGNATURE_ALGORITHMS,
-    FFDHE_GROUPS,
-    KEM_GROUPS,
-    RSA_PKCS1_SIGNATURE_ALGORITHMS,
-    RSA_PSS_PSS_SIGNATURE_ALGORITHMS,
-    RSA_PSS_RSAE_SIGNATURE_ALGORITHMS,
-    SIGNATURE_ALGORITHMS,
-    SUPPORTED_GROUPS,
     TLS13_CLIENT_CONTEXT_STRING,
     TLS13_SERVER_CONTEXT_STRING,
-    UNSPECIFIED,
     Authentication,
     CipherSuite,
     ClientCertificateType,
+    Compression,
     ECPointFormat,
     HandshakeType,
     KeyUpdateMessageType,
@@ -88,7 +77,6 @@ from simple_tls.tls.enums import (
     Epoch,
     Protocol,
     Status,
-    VerifyMode,
 )
 from simple_tls.tls.extensions import (
     ECHConfig,
@@ -96,6 +84,12 @@ from simple_tls.tls.extensions import (
     StatusRequestCertExtension,
 )
 from simple_tls.tls.key import (
+    DSA_SIGNATURE_SCHEMES,
+    ECDSA_SIGNATURE_SCHEMES,
+    RSA_PKCS1_SIGNATURE_SCHEMES,
+    RSA_PSS_PSS_SIGNATURE_SCHEMES,
+    RSA_PSS_RSAE_SIGNATURE_SCHEMES,
+    SIGNATURE_SCHEMES,
     BasePublicKey,
     DSAPublicKey,
     ECPublicKey,
@@ -105,13 +99,7 @@ from simple_tls.tls.key import (
     RSAPublicKey,
     load_certificate_public_key,
 )
-from simple_tls.tls.keyexchange import (
-    BaseKeyExchange,
-    ECDHKeyExchange,
-    FFDHKeyExchange,
-    KEMKeyExchange,
-    get_dh_parameters,
-)
+from simple_tls.tls.keyexchange import SUPPORTED_GROUPS
 from simple_tls.tls.messages import (
     Certificate,
     CertificateEntry,
@@ -203,7 +191,7 @@ class TLSHandshake:
         self.message_cb: MessageCallback = lambda rw, m: None
         self.setup_traffic_cb: SetupTrafficCallback = lambda d, e, c: None
 
-        # Protocol & version
+        # Configuration & version bounds
         self._configuration: TLSConfiguration = configuration
         self._protocol: Protocol = configuration.protocol
         self._minimum_version: int = version_from_wire(
@@ -214,14 +202,14 @@ class TLSHandshake:
         )
         if self._minimum_version > self._maximum_version:
             raise ValueError(
-                "minimum_version cannot be larger then maximum_version"
+                "minimum_version cannot be larger than maximum_version"
             )
 
-        # Identity
-        self._credential: Credential | None = configuration.credential
-        self._verify_mode: VerifyMode = configuration.verify_mode
+        # Cryptographic & extension parameters
+        self._compression_methods: tuple[int, ...] = (Compression.NULL,)
+        self._ec_point_formats: tuple[int, ...] = (ECPointFormat.UNCOMPRESSED,)
+        self._psk_kex_modes: tuple[int, ...] = (PSKKeyExchangeMode.PSK_DHE_KE,)
 
-        # Cipher suites
         self._cipher_suites: tuple[CipherSuite, ...] = tuple(
             cipher_suite
             for cipher_suite in configuration.cipher_suites
@@ -233,137 +221,119 @@ class TLSHandshake:
         if not self._cipher_suites:
             raise ValueError("no suitable cipher_suites provided")
 
-        # Supported groups
-        if configuration.supported_groups is not None:
-            supported_groups = tuple(
-                group
-                for group in configuration.supported_groups
-                if group in SUPPORTED_GROUPS
+        supported_groups = (
+            configuration.supported_groups
+            if configuration.supported_groups is not None
+            else SUPPORTED_GROUPS
+        )
+        self._supported_groups: tuple[NamedGroup, ...] = tuple(
+            supported_group
+            for supported_group in supported_groups
+            if (
+                supported_group.minimum_version <= self._maximum_version
+                and supported_group.maximum_version >= self._minimum_version
             )
-        else:
-            supported_groups = SUPPORTED_GROUPS
-
-        self._supported_groups: tuple[int, ...] = supported_groups
+        )
         if (
             self._maximum_version >= TLSVersion.TLSv1_3
             and not self._supported_groups
         ):
             raise ValueError("no suitable supported_groups provided")
 
-        # ECC groups for TLSv1.2 and below
-        self._ecc_groups: tuple[int, ...] = tuple(
-            g for g in self._supported_groups if g in ECC_GROUPS
+        self._legacy_groups: tuple[NamedGroup, ...] = tuple(
+            supported_group
+            for supported_group in self._supported_groups
+            if supported_group.minimum_version <= TLSVersion.TLSv1_2
         )
 
-        # Signature algorithms
-        if configuration.signature_algorithms is not None:
-            signature_algorithms = tuple(
-                sigalg
-                for sigalg in configuration.signature_algorithms
-                if sigalg in SIGNATURE_ALGORITHMS
+        signature_schemes = (
+            configuration.signature_schemes
+            if configuration.signature_schemes is not None
+            else SIGNATURE_SCHEMES
+        )
+        self._signature_schemes: tuple[SignatureScheme, ...] = tuple(
+            signature_scheme
+            for signature_scheme in signature_schemes
+            if (
+                signature_scheme.minimum_version <= self._maximum_version
+                and signature_scheme.maximum_version >= self._minimum_version
             )
-        else:
-            signature_algorithms = SIGNATURE_ALGORITHMS
+        )
 
-        self._signature_algorithms: tuple[int, ...] = signature_algorithms
-
-        # Signing signature algorithms
-        if configuration.signing_signature_algorithms is not None:
-            signing_signature_algorithms = tuple(
-                sigalg
-                for sigalg in configuration.signing_signature_algorithms
-                if sigalg in SIGNATURE_ALGORITHMS
+        signing_signature_schemes = (
+            configuration.signing_signature_schemes
+            if configuration.signing_signature_schemes is not None
+            else SIGNATURE_SCHEMES
+        )
+        self._signing_signature_schemes: tuple[SignatureScheme, ...] = tuple(
+            signature_scheme
+            for signature_scheme in signing_signature_schemes
+            if (
+                signature_scheme.minimum_version <= self._maximum_version
+                and signature_scheme.maximum_version >= self._minimum_version
             )
-        else:
-            signing_signature_algorithms = SIGNATURE_ALGORITHMS
-
-        self._signing_signature_algorithms: tuple[int, ...] = (
-            signing_signature_algorithms
         )
 
         if self._maximum_version >= TLSVersion.TLSv1_2:
-            if not self._signature_algorithms:
-                raise ValueError("no suitable signature_algorithms provided")
-            if not self._signing_signature_algorithms:
-                raise ValueError(
-                    "no suitable signing_signature_algorithms provided"
-                )
-
-        # Certificate compressions algorithms
-        if configuration.certificate_compressions is not None:
-            certificate_compressions = tuple(
-                compression
-                for compression in configuration.certificate_compressions
-                if compression in CERTIFICATE_COMPRESSIONS
-            )
-        else:
-            certificate_compressions = ()
+            if not self._signature_schemes:
+                raise ValueError("no suitable signature_schemes")
+            if not self._signing_signature_schemes:
+                raise ValueError("no suitable signing_signature_schemes")
 
         self._certificate_compressions: tuple[int, ...] = (
-            certificate_compressions
+            tuple(configuration.certificate_compressions)
+            if configuration.certificate_compressions is not None
+            else ()
         )
 
-        # EC point formats
-        self._ec_point_formats: tuple[int, ...] = (ECPointFormat.UNCOMPRESSED,)
-
-        # PSK key exchange modes
-        self._psk_kex_modes: tuple[int, ...] = (PSKKeyExchangeMode.PSK_DHE_KE,)
-
-        # NPN Protocols
+        # Application protocol negotiation
         self._npn_protocols: tuple[bytes, ...] = (
             tuple(configuration.npn_protocols)
             if configuration.npn_protocols is not None
             else ()
         )
-
-        # ALPN protocols
         self._alpn_protocols: tuple[bytes, ...] = (
             tuple(configuration.alpn_protocols)
             if configuration.alpn_protocols is not None
             else ()
         )
-
-        # Application Settings
         self._alps: dict[bytes, bytes] = {}
         if configuration.alps is not None:
             for protocol, settings in configuration.alps.items():
                 if protocol in self._alpn_protocols:
                     self._alps[protocol] = settings
 
-        # Dispatch function
-        self._handle_dispatch: dict[int, Callable[[], Status]] = {}
-
-        # Temporary State
+        # Connection, session & handshake state
         self._state: int = 0
         self._error: bool = False
-        self._server_name: bytes | None = None
         self._version: int | None = None
         self._is_early_version: bool = False
+        self._server_name: bytes | None = None
+        self._cipher_suite: CipherSuite | None = None
+        self._hello_retry_request_used: bool = False
+        self._extended_master_secret: bool = False
+        self._encrypt_then_mac: bool = False
+        self._secure_renegotiation: bool = False
+        self._alpn_protocol: bytes | None = None
+        self._npn_protocol: bytes | None = None
+        self._ech_status: ECHStatus = ECHStatus.NONE
+
         self._session: TLSSession | None = None
         self._session_established: bool = False
         self._session_reused: bool = False
         self._session_id: bytes = b""
-        self._cipher_suite: CipherSuite | None = None
+
         self._in_early_data: bool = False
         self._skip_early_data: bool = False
         self._can_early_write: bool = False
         self._can_early_read: bool = False
         self._early_data_offered: bool = False
-        self._hello_retry_request_used: bool = False
-        self._extended_master_secret: bool = False
-        self._encrypt_then_mac: bool = False
-        self._secure_renegotiation: bool = False
-        self._ech_status: ECHStatus = ECHStatus.NONE
         self._early_data_status: EarlyDataStatus = EarlyDataStatus.NONE
-        self._npn_protocol: bytes | None = None
-        self._alpn_protocol: bytes | None = None
 
-        # Buffer
+        # Buffers, transcript & cryptographic keys
         self._incoming_data: bytearray = bytearray()
         self._outgoing_messages: list[bytes] = []
-        self._cache: Handshake | None = None
-
-        # Transcript and secrets
+        self._cache_handshake: Handshake | None = None
         self._client_random: bytes = b""
         self._server_random: bytes = b""
         self._write_traffic: TrafficContext | None = None
@@ -372,6 +342,9 @@ class TLSHandshake:
         self._dec_secret: dict[Epoch, bytes] = {}
         self._transcript: Transcript = Transcript()
         self._key_schedule: KeySchedule | None = None
+
+        # Dispatch function
+        self._handle_dispatch: dict[int, Callable[[], Status]] = {}
 
     @property
     def done(self) -> bool:
@@ -572,8 +545,8 @@ class TLSHandshake:
         )
 
     def _read_handshake(self) -> Handshake | None:
-        if self._cache is not None:
-            return self._cache
+        if self._cache_handshake is not None:
+            return self._cache_handshake
 
         if len(self._incoming_data) < 4:
             return None
@@ -582,21 +555,21 @@ class TLSHandshake:
         if len(self._incoming_data) < data_len:
             return None
 
-        self._cache = Handshake(
+        self._cache_handshake = Handshake(
             handshake_type=self._incoming_data[0],
             data=bytes(self._incoming_data[4:data_len]),
         )
         del self._incoming_data[:data_len]
-        return self._cache
+        return self._cache_handshake
 
     def _next_handshake(self, update_hash: bool = True) -> None:
-        assert self._cache is not None
+        assert self._cache_handshake is not None
 
         if update_hash:
-            handshake = self._cache
+            handshake = self._cache_handshake
             handshake_data = self._pack_handshake(handshake)
             self._transcript.update_hash(handshake_data)
-        self._cache = None
+        self._cache_handshake = None
 
     def _add_message(
         self,
@@ -625,13 +598,12 @@ class TLSHandshake:
             hash_algorithm = cast(int, self._cipher_suite.prf_hash)
             algorithm = get_algorithm(hash_algorithm)
         else:
-            hash_algorithm = UNSPECIFIED
+            hash_algorithm = None
             algorithm = None
 
         if transcript is None:
             seed = self._client_random + self._server_random
         else:
-            # seed for Extended Master Secret
             seed = transcript.digest(hash_algorithm)
 
         return prf(
@@ -654,7 +626,7 @@ class TLSHandshake:
             hash_algorithm = cast(int, self._cipher_suite.prf_hash)
             algorithm = get_algorithm(hash_algorithm)
         else:
-            hash_algorithm = UNSPECIFIED
+            hash_algorithm = None
             algorithm = None
 
         seed = self._transcript.digest(hash_algorithm)
@@ -835,19 +807,8 @@ class TLSHandshake:
             not_resumable=True,
         )
 
-    def _get_key_exchange(self, group: int) -> BaseKeyExchange | None:
-        if group in ECC_GROUPS:
-            return ECDHKeyExchange(group)
-        if group in FFDHE_GROUPS:
-            return FFDHKeyExchange(get_dh_parameters(group))
-        if group in KEM_GROUPS:
-            return KEMKeyExchange(group)
-        return None
-
     @staticmethod
-    def _create_certificate(
-        credential: Credential | None = None,
-    ) -> Certificate:
+    def _create_certificate(credential: Credential | None) -> Certificate:
         if credential is not None:
             certificates = [
                 certificate.public_bytes(Encoding.DER)
@@ -862,7 +823,7 @@ class TLSHandshake:
 
     @staticmethod
     def _create_certificate_tls13(
-        credential: Credential | None = None,
+        credential: Credential | None,
         context: bytes = b"",
         compression: int | None = None,
     ) -> CompressedCertificate | CertificateTLS13:
@@ -918,125 +879,93 @@ class TLSHandshake:
         raise AlertHandshakeFailure("recevied unsupported public key type")
 
     @staticmethod
-    def _get_pubkey_sigalgs(
+    def _verify_pubkey_oid(
         version: int,
-        public_key: BasePublicKey,
         public_key_oid: x509.ObjectIdentifier,
-        supported_sigalgs: Sequence[int] | None = None,
-    ) -> tuple[int | None, list[int]]:
-        """Return supported signature algorithms based on public_key_oid"""
-        sigalgs: set[int] = set()
-        default_sigalg: int | None = None
+        exception: Exception | None = None,
+    ) -> bool:
+        assert version <= TLSVersion.TLSv1_2
 
         if public_key_oid == PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
-            if not isinstance(public_key, RSAPublicKey):
-                raise AlertInternalError("not a RSA public key")
+            return True
+        if public_key_oid == PublicKeyAlgorithmOID.DSA:
+            return True
+        if public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
+            return True
+        if version == TLSVersion.TLSv1_2:
+            if public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
+                return True
+            if public_key_oid in (
+                PublicKeyAlgorithmOID.ED25519,
+                PublicKeyAlgorithmOID.ED448,
+            ):
+                return True
+        if exception is not None:
+            raise exception
+        return False
 
-            # RFC 8446
-            # RSA signatures MUST use an RSASSA-PSS algorithm, regardless
-            # of whether RSASSA-PKCS1-v1_5 algorithms appear in
-            # "signature_algorithms"
-            if version >= TLSVersion.TLSv1_3:
-                sigalgs.update(RSA_PSS_RSAE_SIGNATURE_ALGORITHMS)
-            else:
-                sigalgs.update(RSA_PKCS1_SIGNATURE_ALGORITHMS)
-                if version == TLSVersion.TLSv1_2:
-                    default_sigalg = SignatureScheme.RSA_PKCS1_SHA1
-                    sigalgs.update(RSA_PSS_RSAE_SIGNATURE_ALGORITHMS)
-                else:
-                    default_sigalg = UNSPECIFIED
-
-        elif public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
-            if not isinstance(public_key, RSAPublicKey):
-                raise AlertInternalError("not a RSA public key")
-
-            if version >= TLSVersion.TLSv1_2:
-                sigalgs.update(RSA_PSS_PSS_SIGNATURE_ALGORITHMS)
-
-        elif public_key_oid == PublicKeyAlgorithmOID.DSA:
-            if not isinstance(public_key, DSAPublicKey):
-                raise AlertInternalError("not a DSA public key")
-
-            if version <= TLSVersion.TLSv1_2:
-                default_sigalg = SignatureScheme.DSA_SHA1
-                sigalgs.update(DSA_SIGNATURE_ALGORITHMS)
-
-        elif public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
-            if not isinstance(public_key, ECPublicKey):
-                raise AlertInternalError("not a EC public key")
-
-            if version >= TLSVersion.TLSv1_3:
-                group_id = public_key.group_id
-                if group_id == NamedGroup.SECP256R1:
-                    sigalgs.add(SignatureScheme.ECDSA_SECP256R1_SHA256)
-                elif group_id == NamedGroup.SECP384R1:
-                    sigalgs.add(SignatureScheme.ECDSA_SECP384R1_SHA384)
-                elif group_id == NamedGroup.SECP521R1:
-                    sigalgs.add(SignatureScheme.ECDSA_SECP521R1_SHA512)
-            else:
-                default_sigalg = SignatureScheme.ECDSA_SHA1
-                sigalgs.update(ECDSA_SIGNATURE_ALGORITHMS)
-
-        elif public_key_oid == PublicKeyAlgorithmOID.ED25519:
-            if not isinstance(public_key, Ed25519PublicKey):
-                raise AlertInternalError("not a Ed25519 public key")
-
-            if version >= TLSVersion.TLSv1_2:
-                default_sigalg = SignatureScheme.ED25519
-                sigalgs.add(SignatureScheme.ED25519)
-
-        elif public_key_oid == PublicKeyAlgorithmOID.ED448:
-            if not isinstance(public_key, Ed448PublicKey):
-                raise AlertInternalError("not a Ed448 public key")
-
-            if version >= TLSVersion.TLSv1_2:
-                default_sigalg = SignatureScheme.ED448
-                sigalgs.add(SignatureScheme.ED448)
-
-        if supported_sigalgs is not None:
-            valid_sigalgs = [s for s in supported_sigalgs if s in sigalgs]
-        else:
-            valid_sigalgs = []
-
-        return (default_sigalg, valid_sigalgs)
-
-    @classmethod
-    def _get_sigalg_tls1(
-        cls,
+    @staticmethod
+    def _filter_sigschemes(
         version: int,
         public_key: BasePublicKey,
         public_key_oid: x509.ObjectIdentifier,
-    ) -> int:
-        assert version <= TLSVersion.TLSv1_1
-
-        default_verify_alg, _ = cls._get_pubkey_sigalgs(
-            version=version,
-            public_key=public_key,
-            public_key_oid=public_key_oid,
-        )
-        if default_verify_alg is not None:
-            return default_verify_alg
-        raise AlertIllegalParameter("received unsupported certificate")
-
-    @classmethod
-    def _verify_sigalg_tls12(
-        cls,
-        version: int,
-        public_key: BasePublicKey,
-        public_key_oid: x509.ObjectIdentifier,
-        signature_algorihtm: int,
-        supported_sigalgs: Sequence[int],
-    ) -> None:
+        supported_sigschemes: Sequence[SignatureScheme],
+    ) -> list[SignatureScheme]:
         assert version >= TLSVersion.TLSv1_2
 
-        _, valid_sigalgs = cls._get_pubkey_sigalgs(
+        sigschemes: tuple[SignatureScheme, ...] = ()
+        if public_key_oid == PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
+            if version >= TLSVersion.TLSv1_3:
+                # RFC 8446
+                # RSA signatures MUST use an RSASSA-PSS algorithm, regardless
+                # of whether RSASSA-PKCS1-v1_5 algorithms appear in
+                # "signature_algorithms"
+                sigschemes = RSA_PSS_RSAE_SIGNATURE_SCHEMES
+            elif version == TLSVersion.TLSv1_2:
+                sigschemes = (
+                    RSA_PKCS1_SIGNATURE_SCHEMES
+                    + RSA_PSS_RSAE_SIGNATURE_SCHEMES
+                )
+        elif public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
+            sigschemes = RSA_PSS_PSS_SIGNATURE_SCHEMES
+        elif public_key_oid == PublicKeyAlgorithmOID.DSA:
+            sigschemes = DSA_SIGNATURE_SCHEMES
+        elif public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
+            if version >= TLSVersion.TLSv1_3:
+                assert isinstance(public_key, ECPublicKey)
+                group_id = public_key.group
+                if group_id == NamedGroup.SECP256R1:
+                    sigschemes = (SignatureScheme.ECDSA_SECP256R1_SHA256,)
+                elif group_id == NamedGroup.SECP384R1:
+                    sigschemes = (SignatureScheme.ECDSA_SECP384R1_SHA384,)
+                elif group_id == NamedGroup.SECP521R1:
+                    sigschemes = (SignatureScheme.ECDSA_SECP521R1_SHA512,)
+            else:
+                sigschemes = ECDSA_SIGNATURE_SCHEMES
+        elif public_key_oid == PublicKeyAlgorithmOID.ED25519:
+            sigschemes = (SignatureScheme.ED25519,)
+        elif public_key_oid == PublicKeyAlgorithmOID.ED448:
+            sigschemes = (SignatureScheme.ED448,)
+        return [s for s in supported_sigschemes if s in sigschemes]
+
+    @classmethod
+    def _get_sigscheme(
+        cls,
+        version: int,
+        public_key: BasePublicKey,
+        public_key_oid: x509.ObjectIdentifier,
+        signature_scheme_id: int,
+        supported_sigschemes: Sequence[SignatureScheme],
+    ) -> SignatureScheme:
+        valid_sigschemes = cls._filter_sigschemes(
             version=version,
             public_key=public_key,
             public_key_oid=public_key_oid,
-            supported_sigalgs=supported_sigalgs,
+            supported_sigschemes=supported_sigschemes,
         )
-        if signature_algorihtm not in valid_sigalgs:
+        if signature_scheme_id not in valid_sigschemes:
             raise AlertIllegalParameter("received wrong signature algorithm")
+        return SignatureScheme(signature_scheme_id)
 
     def _verify_x509(
         self,
@@ -1056,7 +985,6 @@ class TLSHandshake:
 
         if not self.is_server:
             purpose = ExtendedKeyUsageOID.SERVER_AUTH
-
             if configuration.check_server_name and hostname:
                 san_validator = SANValidator(hostname)
                 ee_policy = ee_policy.require_present(
@@ -1180,7 +1108,7 @@ class TLSHandshake:
         self,
         session: TLSSession,
         cert_verify: CertificateVerify | CertificateVerifyTLS12,
-        supported_sigalgs: Sequence[int],
+        supported_sigschemes: Sequence[SignatureScheme],
     ) -> None:
         assert self._version is not None
         assert session.peer_cert is not None
@@ -1200,36 +1128,35 @@ class TLSHandshake:
         peer_public_key_oid = peer_cert.public_key_algorithm_oid
         if version >= TLSVersion.TLSv1_2:
             cert_verify = cast(CertificateVerifyTLS12, cert_verify)
-            verify_alg = cert_verify.signature_algorithm
-            self._verify_sigalg_tls12(
+            sigscheme = self._get_sigscheme(
                 version=version,
                 public_key=peer_public_key,
                 public_key_oid=peer_public_key_oid,
-                signature_algorihtm=verify_alg,
-                supported_sigalgs=supported_sigalgs,
+                signature_scheme_id=cert_verify.signature_algorithm,
+                supported_sigschemes=supported_sigschemes,
             )
         else:
-            verify_alg = self._get_sigalg_tls1(
-                version=version,
-                public_key=peer_public_key,
-                public_key_oid=peer_public_key_oid,
+            self._verify_pubkey_oid(
+                version,
+                peer_public_key_oid,
+                AlertIllegalParameter("received wrong certificate type"),
             )
+            sigscheme = None
 
         if version >= TLSVersion.TLSv1_3:
             assert self._key_schedule is not None
-
-            if self.is_server:
-                context = TLS13_CLIENT_CONTEXT_STRING
-            else:
-                context = TLS13_SERVER_CONTEXT_STRING
-
             data = self._key_schedule.certificate_verify_data(
-                context, self._transcript
+                context=(
+                    TLS13_CLIENT_CONTEXT_STRING
+                    if self.is_server
+                    else TLS13_SERVER_CONTEXT_STRING
+                ),
+                transcript=self._transcript,
             )
         else:
             data = self._transcript.get()
 
         try:
-            peer_public_key.verify(cert_verify.signature, data, verify_alg)
+            peer_public_key.verify(cert_verify.signature, data, sigscheme)
         except InvalidSignature:
             raise AlertDecryptError("failed to verify signature") from None

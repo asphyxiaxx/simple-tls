@@ -20,6 +20,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import dh, ec, x448, x25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -31,7 +33,7 @@ from simple_tls.crypto.utils import (
     get_random_bytes,
     int_to_bytes,
 )
-from simple_tls.tls.constants import ECC_GROUPS, NamedGroup
+from simple_tls.tls.constants import KeyExchange, NamedGroup
 
 
 class BaseKeyExchange:
@@ -45,26 +47,18 @@ class BaseKeyExchange:
         raise NotImplementedError
 
 
-## Diffie-Hellman key exchange
+# Diffie-Hellman key exchange
 
 
+@dataclass(frozen=True)
 class _DHGroup:
-    def __init__(
-        self,
-        name: str,
-        p: int,
-        g: int,
-        q: int | None = None,
-    ) -> None:
-        self.name = name
-        self.p = p
-        self.g = g
-        self.q = q  # typing.Optional
+    p: int
+    g: int
+    q: int | None = None
 
 
-_RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
+_RFC7919_FFDHE_GROUPS: dict[NamedGroup, _DHGroup] = {
     NamedGroup.FFDHE2048: _DHGroup(
-        name="ffdhe2048",
         p=int(
             "FFFFFFFFFFFFFFFFADF85458A2BB4A9AAFDC5620273D3CF1"
             "D8B9C583CE2D3695A9E13641146433FBCC939DCE249B3EF9"
@@ -77,7 +71,7 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "9172FE9CE98583FF8E4F1232EEF28183C3FE3B1B4C6FAD73"
             "3BB5FCBC2EC22005C58EF1837D1683B2C6F34A26C1B2EFFA"
             "886B423861285C97FFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
         g=2,
         q=int(
@@ -92,11 +86,10 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "C8B97F4E74C2C1FFC7278919777940C1E1FF1D8DA637D6B9"
             "9DDAFE5E17611002E2C778C1BE8B41D96379A51360D977FD"
             "4435A11C30942E4BFFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
     ),
     NamedGroup.FFDHE3072: _DHGroup(
-        name="ffdhe3072",
         p=int(
             "FFFFFFFFFFFFFFFFADF85458A2BB4A9AAFDC5620273D3CF1"
             "D8B9C583CE2D3695A9E13641146433FBCC939DCE249B3EF9"
@@ -114,7 +107,7 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "64F2E21E71F54BFF5CAE82AB9C9DF69EE86D2BC522363A0D"
             "ABC521979B0DEADA1DBF9A42D5C4484E0ABCD06BFA53DDEF"
             "3C1B20EE3FD59D7C25E41D2B66C62E37FFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
         g=2,
         q=int(
@@ -134,11 +127,10 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "B279710F38FAA5FFAE574155CE4EFB4F743695E2911B1D06"
             "D5E290CBCD86F56D0EDFCD216AE22427055E6835FD29EEF7"
             "9E0D90771FEACEBE12F20E95B363171BFFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
     ),
     NamedGroup.FFDHE4096: _DHGroup(
-        name="ffdhe4096",
         p=int(
             "FFFFFFFFFFFFFFFFADF85458A2BB4A9AAFDC5620273D3CF1"
             "D8B9C583CE2D3695A9E13641146433FBCC939DCE249B3EF9"
@@ -162,7 +154,7 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "1A1DB93D7140003C2A4ECEA9F98D0ACC0A8291CDCEC97DCF"
             "8EC9B55A7F88A46B4DB5A851F44182E1C68A007E5E655F6A"
             "FFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
         g=2,
         q=int(
@@ -188,11 +180,10 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "0D0EDC9EB8A0001E15276754FCC68566054148E6E764BEE7"
             "C764DAAD3FC45235A6DAD428FA20C170E345003F2F32AFB5"
             "7FFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
     ),
     NamedGroup.FFDHE6144: _DHGroup(
-        name="ffdhe6144",
         p=int(
             "FFFFFFFFFFFFFFFFADF85458A2BB4A9AAFDC5620273D3CF1"
             "D8B9C583CE2D3695A9E13641146433FBCC939DCE249B3EF9"
@@ -226,7 +217,7 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "E49F5235C95B91178CCF2DD5CACEF403EC9D1810C6272B04"
             "5B3B71F9DC6B80D63FDD4A8E9ADB1E6962A69526D43161C1"
             "A41D570D7938DAD4A40E329CD0E40E65FFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
         g=2,
         q=int(
@@ -262,11 +253,10 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "724FA91AE4ADC88BC66796EAE5677A01F64E8C0863139582"
             "2D9DB8FCEE35C06B1FEEA5474D6D8F34B1534A936A18B0E0"
             "D20EAB86BC9C6D6A5207194E68720732FFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
     ),
     NamedGroup.FFDHE8192: _DHGroup(
-        name="ffdhe8192",
         p=int(
             "FFFFFFFFFFFFFFFFADF85458A2BB4A9AAFDC5620273D3CF1"
             "D8B9C583CE2D3695A9E13641146433FBCC939DCE249B3EF9"
@@ -311,7 +301,7 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "FAFABE1C5D71A87E2F741EF8C1FE86FEA6BBFDE530677F0D"
             "97D11D49F7A8443D0822E506A9F4614E011E2A94838FF88C"
             "D68C8BB7C5C6424CFFFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
         g=2,
         q=int(
@@ -358,14 +348,14 @@ _RFC7919_FFDHE_GROUPS: dict[int, _DHGroup] = {
             "7D7D5F0E2EB8D43F17BA0F7C60FF437F535DFEF29833BF86"
             "CBE88EA4FBD4221E8411728354FA30A7008F154A41C7FC46"
             "6B4645DBE2E321267FFFFFFFFFFFFFFF",
-            16,
+            base=16,
         ),
     ),
 }
 
 
 class DHParameters:
-    def __init__(self, p: int, g: int, q: int | None = None):
+    def __init__(self, p: int, g: int, q: int | None = None) -> None:
         self._parameter_numbers = dh.DHParameterNumbers(p=p, g=g, q=q)
         self._parameters = self._parameter_numbers.parameters()
 
@@ -385,12 +375,11 @@ class DHParameters:
         return self._parameter_numbers.g
 
 
-def get_dh_parameters(group: int) -> DHParameters:
+def get_dh_parameters(group: NamedGroup) -> DHParameters:
     try:
         dh_group = _RFC7919_FFDHE_GROUPS[group]
     except KeyError:
         raise ValueError(f"unsupported dh group '{group}'")
-
     return DHParameters(p=dh_group.p, g=dh_group.g, q=dh_group.q)
 
 
@@ -413,9 +402,7 @@ class FFDHKeyExchange(BaseKeyExchange):
         return self._parameters.g
 
     def generate_share(self) -> bytes:
-        p = self.p
-        y = self.y
-        return int_to_bytes(y, byte_length(p))
+        return int_to_bytes(self.y, byte_length(self.p))
 
     def exchange(self, peer_public: bytes) -> bytes:
         y = bytes_to_int(peer_public, "big")
@@ -440,10 +427,10 @@ def load_pem_parameters(data: bytes) -> DHParameters:
     )
 
 
-## Elliptic Curve key exchange
+# ECDH key exchange
 
 
-_NAMEDGROUP_TO_CURVE: dict[int, ec.EllipticCurve] = {
+_NAMEDGROUP_TO_CURVE: dict[NamedGroup, ec.EllipticCurve] = {
     NamedGroup.SECP192R1: ec.SECP192R1(),
     NamedGroup.SECP224R1: ec.SECP224R1(),
     NamedGroup.SECP256R1: ec.SECP256R1(),
@@ -453,8 +440,8 @@ _NAMEDGROUP_TO_CURVE: dict[int, ec.EllipticCurve] = {
 
 
 class ECDHKeyExchange(BaseKeyExchange):
-    def __init__(self, group: int) -> None:
-        if group not in ECC_GROUPS:
+    def __init__(self, group: NamedGroup) -> None:
+        if group.kea != KeyExchange.ECDHE:
             raise ValueError(f"unsupported EC group '{group}'")
 
         private_key: (
@@ -504,11 +491,11 @@ class ECDHKeyExchange(BaseKeyExchange):
         return (key_share, shared_secret)
 
 
-## ML-KEM key exchange
+# ECDH with ML-KEM key exchange
 
 
 class KEMKeyExchange(BaseKeyExchange):
-    def __init__(self, group: int) -> None:
+    def __init__(self, group: NamedGroup) -> None:
         if group == NamedGroup.X25519MLKEM768:
             curve = NamedGroup.X25519
             pqc_first = True
@@ -546,7 +533,6 @@ class KEMKeyExchange(BaseKeyExchange):
     def generate_share(self) -> bytes:
         pqc_pk = self._public_key
         ec_pk = self._ec_kex.generate_share()
-
         if self._pqc_first:
             key_share = pqc_pk + ec_pk
         else:
@@ -559,12 +545,10 @@ class KEMKeyExchange(BaseKeyExchange):
 
         ec_ss = self._ec_kex.exchange(peer_ec_pk)
         pqc_ss = mlkem.decaps(self._kem_level, peer_pqc_ct, self._private_key)
-
         if self._pqc_first:
             shared_secret = pqc_ss + ec_ss
         else:
             shared_secret = ec_ss + pqc_ss
-
         return shared_secret
 
     def generate_and_exchange(self, peer_public: bytes) -> tuple[bytes, bytes]:
@@ -597,3 +581,37 @@ class KEMKeyExchange(BaseKeyExchange):
             pqc_data = pk[-pqc_data_len:]
 
         return pqc_data, ec_pk
+
+
+def get_key_exchange(group: NamedGroup) -> BaseKeyExchange | None:
+    if group.kea == KeyExchange.ECDHE:
+        return ECDHKeyExchange(group)
+    if group.kea == KeyExchange.DHE:
+        return FFDHKeyExchange(get_dh_parameters(group))
+    if group.kea == KeyExchange.ECDHE_MLKEM:
+        return KEMKeyExchange(group)
+    return None
+
+
+ECC_GROUPS = (
+    NamedGroup.SECP192R1,
+    NamedGroup.SECP224R1,
+    NamedGroup.SECP256R1,
+    NamedGroup.SECP384R1,
+    NamedGroup.SECP521R1,
+    NamedGroup.X25519,
+    NamedGroup.X448,
+)
+FFDHE_GROUPS = (
+    NamedGroup.FFDHE2048,
+    NamedGroup.FFDHE3072,
+    NamedGroup.FFDHE4096,
+    NamedGroup.FFDHE6144,
+    NamedGroup.FFDHE8192,
+)
+KEM_GROUPS = (
+    NamedGroup.SECP256R1MLKEM768,
+    NamedGroup.X25519MLKEM768,
+    NamedGroup.SECP384R1MLKEM1024,
+)
+SUPPORTED_GROUPS = ECC_GROUPS + FFDHE_GROUPS + KEM_GROUPS
