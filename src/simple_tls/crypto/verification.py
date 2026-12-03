@@ -89,6 +89,9 @@ class StoreBuilder:
         cafile: StrOrBytesPath | None = None,
         capath: StrOrBytesPath | None = None,
     ) -> None:
+        if cafile is None and capath is None:
+            raise TypeError("cafile and capath cannot be both omitted")
+
         certs: list[x509.Certificate] = []
 
         if cafile:
