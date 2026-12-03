@@ -65,6 +65,9 @@ class InvalidSignature(Exception):
 
 
 class BasePrivateKey:
+    def public_key(self) -> BasePublicKey:
+        raise NotImplementedError
+
     def sign(
         self,
         data: bytes,
@@ -82,10 +85,16 @@ class BasePublicKey:
     ) -> None:
         raise NotImplementedError
 
+    def __eq__(self, other: object) -> bool:
+        raise NotImplementedError
+
 
 class RSAPrivateKey(BasePrivateKey):
     def __init__(self, key: rsa.RSAPrivateKey) -> None:
         self._key = key
+
+    def public_key(self) -> RSAPublicKey:
+        return RSAPublicKey(self._key.public_key())
 
     def sign(
         self,
@@ -200,10 +209,18 @@ class RSAPublicKey(BasePublicKey):
     def key_size(self) -> int:
         return self._key.key_size
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, RSAPublicKey):
+            return self._key == other._key
+        return NotImplemented
+
 
 class DSAPrivateKey(BasePrivateKey):
     def __init__(self, key: dsa.DSAPrivateKey) -> None:
         self._key = key
+
+    def public_key(self) -> DSAPublicKey:
+        return DSAPublicKey(self._key.public_key())
 
     def sign(
         self,
@@ -240,6 +257,11 @@ class DSAPublicKey(BasePublicKey):
     def key_size(self) -> int:
         return self._key.key_size
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, DSAPublicKey):
+            return self._key == other._key
+        return NotImplemented
+
 
 _GROUP_IDS = {
     "secp192r1": NamedGroup.SECP192R1,
@@ -260,6 +282,9 @@ def _get_curve_group(curve: ec.EllipticCurve) -> NamedGroup:
 class ECPrivateKey(BasePrivateKey):
     def __init__(self, key: ec.EllipticCurvePrivateKey) -> None:
         self._key = key
+
+    def public_key(self) -> ECPublicKey:
+        return ECPublicKey(self._key.public_key())
 
     def sign(
         self, data: bytes, signature_scheme: SignatureScheme | None
@@ -294,10 +319,18 @@ class ECPublicKey(BasePublicKey):
     def group(self) -> NamedGroup:
         return _get_curve_group(self._key.curve)
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, ECPublicKey):
+            return self._key == other._key
+        return NotImplemented
+
 
 class Ed25519PrivateKey(BasePrivateKey):
     def __init__(self, key: ed25519.Ed25519PrivateKey) -> None:
         self._key = key
+
+    def public_key(self) -> Ed25519PublicKey:
+        return Ed25519PublicKey(self._key.public_key())
 
     def sign(
         self,
@@ -326,10 +359,18 @@ class Ed25519PublicKey(BasePublicKey):
         except exceptions.InvalidSignature:
             raise InvalidSignature from None
 
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Ed25519PublicKey):
+            return self._key == other._key
+        return NotImplemented
+
 
 class Ed448PrivateKey(BasePrivateKey):
     def __init__(self, key: ed448.Ed448PrivateKey) -> None:
         self._key = key
+
+    def public_key(self) -> Ed448PublicKey:
+        return Ed448PublicKey(self._key.public_key())
 
     def sign(
         self,
@@ -357,6 +398,11 @@ class Ed448PublicKey(BasePublicKey):
             self._key.verify(signature, data)
         except exceptions.InvalidSignature:
             raise InvalidSignature from None
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, Ed448PublicKey):
+            return self._key == other._key
+        return NotImplemented
 
 
 def map_public_key(public_key: PublicKeyTypes) -> BasePublicKey:
@@ -391,6 +437,14 @@ def load_certificate_public_key(
     certificate: x509.Certificate,
 ) -> BasePublicKey:
     return map_public_key(certificate.public_key())
+
+
+def key_matches_certificate(
+    certificate: x509.Certificate,
+    private_key: BasePrivateKey,
+) -> bool:
+    public_key = load_certificate_public_key(certificate)
+    return public_key == private_key.public_key()
 
 
 ECDSA_SIGNATURE_SCHEMES = (

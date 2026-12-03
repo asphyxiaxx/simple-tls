@@ -40,7 +40,11 @@ from simple_tls.tls.constants import (
 )
 from simple_tls.tls.enums import Protocol, VerifyMode
 from simple_tls.tls.extensions import ECHConfig
-from simple_tls.tls.key import BasePrivateKey, map_private_key
+from simple_tls.tls.key import (
+    BasePrivateKey,
+    load_certificate_public_key,
+    map_private_key,
+)
 from simple_tls.tls.keyexchange import DHParameters
 from simple_tls.tls.session import TicketAEAD, TLSSession
 from simple_tls.tls.utils import Buffer, StrOrBytesPath
@@ -110,6 +114,13 @@ class Credential:
     certificate: x509.Certificate
     certificate_chain: Sequence[x509.Certificate]
 
+    def __post_init__(self) -> None:
+        public_key = load_certificate_public_key(self.certificate)
+        if public_key != self.private_key.public_key():
+            raise ValueError(
+                "private key does not match certificate public key"
+            )
+
     @classmethod
     def from_certfile(
         cls,
@@ -124,7 +135,7 @@ class Credential:
 
         certificates = x509.load_pem_x509_certificates(pem_data)
         if not certificates:
-            raise ValueError(f"No certificates found in {certfile!r}")
+            raise ValueError("no certificates found in certfile")
 
         certificate = certificates[0]
         certificate_chain = tuple(certificates[1:])
@@ -135,7 +146,7 @@ class Credential:
         else:
             if keyfile is None:
                 raise ValueError(
-                    "No private key found in certfile, and no keyfile provided"
+                    "no private key found in certfile, and no keyfile provided"
                 )
             with open(keyfile, "rb") as fp:
                 key = load_pem_private_key(fp.read(), password)
