@@ -240,12 +240,6 @@ class TLSHandshake:
         ):
             raise ValueError("no suitable supported_groups provided")
 
-        self._legacy_groups: tuple[NamedGroup, ...] = tuple(
-            supported_group
-            for supported_group in self._supported_groups
-            if supported_group.minimum_version <= TLSVersion.TLSv1_2
-        )
-
         signature_schemes = (
             configuration.signature_schemes
             if configuration.signature_schemes is not None

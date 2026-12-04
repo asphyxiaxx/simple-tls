@@ -513,11 +513,19 @@ class TLSHandshakeServer(TLSHandshake):
             auth = Authentication.ANON
 
         supported_kea: set[KeyExchange] = set()
+
         if self._credential is not None:
             supported_kea.add(KeyExchange.RSA)
+
         if self._dh_parameters is not None:
             supported_kea.add(KeyExchange.DHE)
-        group = negotiate(self._legacy_groups, peer_supported_groups)
+
+        supported_groups = (
+            supported_group
+            for supported_group in self._supported_groups
+            if supported_group.kea == KeyExchange.ECDHE
+        )
+        group = negotiate(supported_groups, peer_supported_groups)
         if group is not None:
             self._group = group
             supported_kea.add(KeyExchange.ECDHE)

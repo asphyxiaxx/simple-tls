@@ -190,8 +190,10 @@ class TLSHandshakeClient(TLSHandshake):
             raise ValueError("check_server_name requires server_name")
 
         # Check if any of the user's requested cipher suites require ECDHE
-        if not self._legacy_groups and any(
-            g.kea == KeyExchange.ECDHE for g in self._cipher_suites
+        if any(
+            c.kea == KeyExchange.ECDHE for c in self._cipher_suites
+        ) and not any(
+            g.kea == KeyExchange.ECDHE for g in self._supported_groups
         ):
             raise ValueError(
                 "ECDHE cipher suites were provided, but no ECC "
@@ -697,14 +699,20 @@ class TLSHandshakeClient(TLSHandshake):
                 raise AlertIllegalParameter("received invalid curve type")
 
             group_id = parser.read_int(2)
-            if group_id not in self._legacy_groups:
+            try:
+                group = NamedGroup(group_id)
+            except ValueError:
+                raise AlertIllegalParameter("received invalid curve group")
+            if (
+                group.minimum_version > version
+                or group not in self._supported_groups
+            ):
                 raise AlertIllegalParameter("received invalid curve group")
 
             point = parser.read_prefixed_bytes(1)
             if not point:
                 raise AlertDecodeError("received empty key share")
 
-            group = NamedGroup(group_id)
             self._key_exchange = ECDHKeyExchange(group)
             self._peer_key = point
         elif cipher_suite.kea == KeyExchange.DHE:
@@ -2021,20 +2029,6 @@ class TLSHandshakeClient(TLSHandshake):
         if self._alpn_protocols:
             extensions.append(ALPNClientExtension(self._alpn_protocols))
 
-        # Supported Groups
-        if self._maximum_version >= TLSVersion.TLSv1_3:
-            supported_groups = [g.id for g in self._supported_groups]
-        else:
-            if any(c.kea == KeyExchange.ECDHE for c in self._cipher_suites):
-                supported_groups = [g.id for g in self._legacy_groups]
-            else:
-                supported_groups = None
-
-        if supported_groups is not None:
-            if self._enable_grease:
-                supported_groups.insert(0, self._get_grease(3))
-            extensions.append(SupportedGroupsClientExtension(supported_groups))
-
         # Signature Algorithms
         if self._maximum_version >= TLSVersion.TLSv1_2:
             signature_algorithms = [s.id for s in self._signature_schemes]
@@ -2043,6 +2037,15 @@ class TLSHandshakeClient(TLSHandshake):
             extensions.append(
                 SignatureAlgorithmsExtension(signature_algorithms)
             )
+
+        # Supported Groups
+        if self._maximum_version >= TLSVersion.TLSv1_3 or any(
+            c.kea == KeyExchange.ECDHE for c in self._cipher_suites
+        ):
+            supported_groups = [g.id for g in self._supported_groups]
+            if self._enable_grease:
+                supported_groups.insert(0, self._get_grease(3))
+            extensions.append(SupportedGroupsClientExtension(supported_groups))
 
         if (
             self._minimum_version <= TLSVersion.TLSv1_2
