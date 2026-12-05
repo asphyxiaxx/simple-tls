@@ -704,7 +704,7 @@ class TLSHandshakeClient(TLSHandshake):
             except ValueError:
                 raise AlertIllegalParameter("received invalid curve group")
             if (
-                group.minimum_version > version
+                group.kea != KeyExchange.ECDHE
                 or group not in self._supported_groups
             ):
                 raise AlertIllegalParameter("received invalid curve group")
@@ -1096,6 +1096,8 @@ class TLSHandshakeClient(TLSHandshake):
         if self.has_unprocessed_data():
             raise AlertUnexpectedMessage("trailing handshake data")
 
+        version = self._version
+
         # Cipher Suites
         try:
             cipher_suite = CipherSuite(server_hello.cipher_suite)
@@ -1108,8 +1110,8 @@ class TLSHandshakeClient(TLSHandshake):
             raise AlertIllegalParameter("received invalid cipher suite")
 
         if (
-            self._version < cipher_suite.minimum_version
-            or self._version > cipher_suite.maximum_version
+            version < cipher_suite.minimum_version
+            or version > cipher_suite.maximum_version
         ):
             raise AlertIllegalParameter("received invalid cipher suite")
 
@@ -1158,13 +1160,18 @@ class TLSHandshakeClient(TLSHandshake):
         key_share_ext = extensions.get(KeyShareHRRExtension)
         if key_share_ext is not None:
             group_id = key_share_ext.data
+            try:
+                group = NamedGroup(group_id)
+            except ValueError:
+                raise AlertIllegalParameter("received invalid group")
             if (
-                group_id not in self._supported_groups
-                or group_id in self._key_exchanges
+                group not in self._supported_groups
+                or version < group.minimum_version
+                or version > group.maximum_version
+                or group.id in self._key_exchanges
             ):
                 raise AlertIllegalParameter("received unexpected group")
 
-            group = NamedGroup(group_id)
             kex = get_key_exchange(group)
             if kex is None:
                 raise AlertIllegalParameter("received invalid group")

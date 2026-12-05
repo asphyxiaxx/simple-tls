@@ -1154,7 +1154,18 @@ class TLSHandshakeServer(TLSHandshake):
             # check if it is in client supported groups. If so, do a
             # Hello Retry Request else select key share from ecc curves
             # and dh groups
+            """
+            cipher_suite.minimum_version
+            <= version
+            <= cipher_suite.maximum_version
+            and cipher_suite.id in peer_cipher_suites
+            """
             for group in self._supported_groups:
+                if (
+                    version < group.minimum_version
+                    or version > group.maximum_version
+                ):
+                    continue
                 if group.id in shared_key_shares:
                     self._group = group
                     self._peer_key = shared_key_shares[group.id]
