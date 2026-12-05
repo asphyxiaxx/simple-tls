@@ -141,15 +141,15 @@ class Credential:
         certificate_chain = tuple(certificates[1:])
         password = str_to_bytes(password)
 
-        if b"PRIVATE KEY" in pem_data:
-            key = load_pem_private_key(pem_data, password)
+        if keyfile is not None:
+            with open(keyfile, "rb") as fp:
+                key = load_pem_private_key(fp.read(), password)
         else:
-            if keyfile is None:
+            if b"PRIVATE KEY" not in pem_data:
                 raise ValueError(
                     "no private key found in certfile, and no keyfile provided"
                 )
-            with open(keyfile, "rb") as fp:
-                key = load_pem_private_key(fp.read(), password)
+            key = load_pem_private_key(pem_data, password)
 
         return Credential(key, certificate, certificate_chain)
 
