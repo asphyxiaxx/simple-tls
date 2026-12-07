@@ -115,7 +115,7 @@ def load_pem_ech_key(
     if len(ech_configs) != 1:
         raise ValueError("only single ech config is allowed")
 
-    private_key = serialization.load_pem_private_key(data, password)
+    private_key = serialization.load_pem_private_key(data, password)  # type: ignore
     if not isinstance(private_key, hpke.PrivateKeyTypes):  # type: ignore
         raise ValueError("private key is not suitable for hpke")
 
