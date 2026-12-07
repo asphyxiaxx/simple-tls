@@ -21,18 +21,18 @@
 from __future__ import annotations
 
 import binascii
-import dataclasses
-import enum
 import re
+from dataclasses import dataclass
+from typing import TypeAlias, Union
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.padding import PKCS7
 
-from simple_tls.crypto.utils import get_random_bytes
+__all__ = ["decode", "encode"]
 
-__all__ = ["EncryptionAlgorithm", "decode", "encode"]
 
+Buffer: TypeAlias = Union[bytes, bytearray, memoryview]
 
 _PEM_RC = re.compile(
     b"-----BEGIN (?P<label>.*?)-----"  # Header
@@ -45,49 +45,10 @@ _DEK_INFO = b"DEK-Info"
 _PROC_TYPE_4_ENCRYPTED = b"Proc-Type: 4,ENCRYPTED"
 
 
-class EncryptionAlgorithm(bytes, enum.Enum):
-    AES128_CBC = b"AES-128-CBC"
-    AES192_CBC = b"AES-192-CBC"
-    AES256_CBC = b"AES-256-CBC"
-    AES256_GCM = b"id-aes256-gcm"
-
-
-def encode(
-    data: bytes,
-    marker: bytes,
-    password: bytes | None = None,
-    algorithm: EncryptionAlgorithm = EncryptionAlgorithm.AES128_CBC,
-) -> bytes:
-    if not isinstance(algorithm, EncryptionAlgorithm):
-        raise ValueError("algorithm must be EncryptionAlgorithm enum")
-
+def encode(data: Buffer, marker: Buffer) -> bytes:
     begin_boundary = b"-----BEGIN " + marker + b"-----"
     end_boundary = b"-----END " + marker + b"-----\n"
     out = [begin_boundary]
-
-    if password is not None:
-        if not password:
-            raise ValueError("password is empty")
-
-        salt = get_random_bytes(8)
-        cipher_alg = _PEM_CIPHERS[algorithm].get_algorithm(password, salt)
-
-        block_len = cipher_alg.block_size
-        if block_len >= len(salt):
-            salt += get_random_bytes((block_len // 8) - len(salt))
-
-        mode = _PEM_CIPHERS[algorithm].get_mode(salt)
-
-        if isinstance(mode, modes.CBC):
-            padder = PKCS7(cipher_alg.block_size).padder()
-            data = padder.update(data) + padder.finalize()
-
-        cipher = Cipher(cipher_alg, mode).encryptor()
-        data = cipher.update(data) + cipher.finalize()
-        hex_salt = salt.hex().upper().encode("ascii")
-        out.append(_PROC_TYPE_4_ENCRYPTED)
-        out.append(_DEK_INFO + b": " + algorithm + b"," + hex_salt)
-        out.append(b"")
 
     width = 48
     out.extend(
@@ -98,70 +59,75 @@ def encode(
     return b"\n".join(out)
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclass(frozen=True)
 class Result:
     data: bytes
     marker: bytes
-    enc_flag: bool
+    encoded: bool
     endpos: int
 
 
 def decode(
-    pem_data: bytes,
-    password: bytes | None = None,
-    pos: int = 0,
+    data: Buffer, password: bytes | None = None, pos: int = 0
 ) -> Result:
-    m = _PEM_RC.search(pem_data, pos=pos)
+    m = _PEM_RC.search(data, pos=pos)
     if m is None:
         raise ValueError("PEM boundary not found")
 
     marker = m["label"]
-    contents = m["content"].split(b"\n")
-    if not contents:
+    raw_content = m["content"].strip()
+    if not raw_content:
         raise ValueError("PEM content is empty")
 
-    if contents[0].startswith(_PROC_TYPE_4_ENCRYPTED):
-        if not password:
+    lines = [line.rstrip(b"\r") for line in raw_content.split(b"\n")]
+
+    if lines[0].startswith(_PROC_TYPE_4_ENCRYPTED):
+        if password is None:
             raise ValueError("PEM is encrypted but password is not provided")
-        if not len(contents) > 2:
+        if len(lines) <= 2:
             raise ValueError("PEM structure is malformed")
 
-        label, sep, info = contents[1].partition(b": ")
-        if not sep or not label == _DEK_INFO:
+        label, sep, info = lines[1].partition(b":")
+        if not sep or label != _DEK_INFO:
             raise ValueError("PEM decryption format not supported")
 
         enc_algo, sep, hex_salt = info.partition(b",")
-        if not sep:
+        if not sep or not hex_salt:
             raise ValueError("PEM DEK-Info is invalid")
-        if enc_algo not in _PEM_CIPHERS:
+
+        cipher_spec = _PEM_CIPHERS.get(enc_algo)
+        if cipher_spec is None:
+            algo_name = enc_algo.decode("ascii", errors="replace")
             raise ValueError(
-                f"PEM decryption algorithm '{enc_algo!s}' is not supported"
+                f"PEM decryption algorithm '{algo_name}' is not supported"
             )
 
         salt = binascii.unhexlify(hex_salt)
         cipher_alg = _PEM_CIPHERS[enc_algo].get_algorithm(password, salt[:8])
         mode = _PEM_CIPHERS[enc_algo].get_mode(salt)
-        contents = contents[2:]
+        b64_lines = lines[2:]
     else:
         cipher_alg = None
         mode = None
+        b64_lines = lines
 
-    data = binascii.a2b_base64(b"".join(contents))
+    payload = binascii.a2b_base64(b"".join(b64_lines))
 
-    if cipher_alg is not None:
-        assert mode is not None
-        enc_flag = True
-        cipher = Cipher(cipher_alg, mode).decryptor()
-        data = cipher.update(data)
+    if cipher_alg is not None and mode is not None:
+        encoded = True
+        decryptor = Cipher(cipher_alg, mode).decryptor()
 
         if isinstance(mode, modes.CBC):
-            data += cipher.finalize()
+            decrypted = decryptor.update(payload) + decryptor.finalize()
             unpadder = PKCS7(cipher_alg.block_size).unpadder()
-            data = unpadder.update(data) + unpadder.finalize()
+            output = unpadder.update(decrypted) + unpadder.finalize()
+        else:
+            output = decryptor.update(payload)
     else:
-        enc_flag = False
+        encoded = False
+        output = payload
 
-    return Result(data, marker, enc_flag, m.end())
+    return Result(output, marker, encoded, m.end())
 
 
 def _evp_bytes_to_key(
@@ -219,16 +185,11 @@ def _evp_bytes_to_key(
     return key, iv
 
 
+@dataclass(frozen=True)
 class _PEMCipher:
-    def __init__(
-        self,
-        key_len: int,
-        algorithm: type[algorithms.AES],
-        mode: type[modes.CBC] | type[modes.GCM],
-    ) -> None:
-        self.key_len = key_len
-        self.algorithm = algorithm
-        self.mode = mode
+    key_len: int
+    algorithm: type[algorithms.AES]
+    mode: type[modes.CBC] | type[modes.GCM]
 
     def get_algorithm(self, password: bytes, salt: bytes) -> algorithms.AES:
         key, _ = _evp_bytes_to_key(password, salt, self.key_len, 0)
@@ -239,8 +200,8 @@ class _PEMCipher:
 
 
 _PEM_CIPHERS: dict[bytes, _PEMCipher] = {
-    EncryptionAlgorithm.AES128_CBC: _PEMCipher(16, algorithms.AES, modes.CBC),
-    EncryptionAlgorithm.AES192_CBC: _PEMCipher(24, algorithms.AES, modes.CBC),
-    EncryptionAlgorithm.AES256_CBC: _PEMCipher(32, algorithms.AES, modes.CBC),
-    EncryptionAlgorithm.AES256_GCM: _PEMCipher(32, algorithms.AES, modes.GCM),
+    b"AES-128-CBC": _PEMCipher(16, algorithms.AES, modes.CBC),
+    b"AES-192-CBC": _PEMCipher(24, algorithms.AES, modes.CBC),
+    b"AES-256-CBC": _PEMCipher(32, algorithms.AES, modes.CBC),
+    b"id-aes256-gcm": _PEMCipher(32, algorithms.AES, modes.GCM),
 }
