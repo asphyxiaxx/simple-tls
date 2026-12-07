@@ -29,7 +29,6 @@ from cryptography.hazmat.primitives import serialization
 
 from simple_tls.codec import ParseError, Parser
 from simple_tls.crypto import hpke, pem
-from simple_tls.crypto.utils import str_to_bytes
 from simple_tls.crypto.verification import Store
 from simple_tls.tls.constants import (
     CertificateCompression,
@@ -51,24 +50,42 @@ from simple_tls.tls.utils import Buffer, StrOrBytesPath
 
 
 def load_pem_private_key(
-    data: bytes, password: bytes | None
+    data: Buffer,
+    password: bytes | None = None,
 ) -> BasePrivateKey:
-    private_key: Any
+    key: Any
     if b"-----BEGIN OPENSSH PRIVATE KEY-----" in data:
-        private_key = serialization.load_ssh_private_key(data, password)
+        key = serialization.load_ssh_private_key(data, password)  # type: ignore
     else:
-        private_key = serialization.load_pem_private_key(data, password)
-    return map_private_key(private_key)
+        key = serialization.load_pem_private_key(data, password)  # type: ignore
+    return map_private_key(key)
 
 
-def load_ech_configs(data: bytes) -> list[ECHConfig]:
+def load_pem_credential(
+    cert_data: Buffer,
+    key_data: Buffer | None = None,
+    password: bytes | None = None,
+) -> Credential:
+    certificates = x509.load_pem_x509_certificates(cert_data)  # type: ignore
+    if not certificates:
+        raise ValueError("no certificates found in certfile")
+
+    certificate = certificates[0]
+    certificate_chain = tuple(certificates[1:])
+
+    key_data = cert_data if key_data is None else key_data
+    key = load_pem_private_key(key_data, password)
+    return Credential(key, certificate, certificate_chain)
+
+
+def load_ech_configs(data: Buffer) -> list[ECHConfig]:
     """
     Parses raw wire-format bytes (e.g., from DNS HTTPS records)
     into structured ECHConfig objects.
     """
 
     configs: list[ECHConfig] = []
-    parser = Parser(data)
+    parser = Parser(bytes(data))
     try:
         with parser.assert_length(2) as end:
             while parser.tell() < end:
@@ -79,8 +96,8 @@ def load_ech_configs(data: bytes) -> list[ECHConfig]:
 
 
 def load_pem_ech_key(
-    data: bytes,
-    password: bytes | None,
+    data: Buffer,
+    password: bytes | None = None,
     is_retry_config: bool = True,
 ) -> ECHKey:
     pos = 0
@@ -126,32 +143,20 @@ class Credential:
         cls,
         certfile: StrOrBytesPath,
         keyfile: StrOrBytesPath | None = None,
-        password: Buffer | None = None,
+        password: bytes | None = None,
     ) -> Credential:
         """Loads TLS credential from PEM certificate and private key files."""
 
         with open(certfile, "rb") as fp:
-            pem_data = fp.read()
-
-        certificates = x509.load_pem_x509_certificates(pem_data)
-        if not certificates:
-            raise ValueError("no certificates found in certfile")
-
-        certificate = certificates[0]
-        certificate_chain = tuple(certificates[1:])
-        password = str_to_bytes(password)
+            cert_data = fp.read()
 
         if keyfile is not None:
             with open(keyfile, "rb") as fp:
-                key = load_pem_private_key(fp.read(), password)
+                key_data = fp.read()
         else:
-            if b"PRIVATE KEY" not in pem_data:
-                raise ValueError(
-                    "no private key found in certfile, and no keyfile provided"
-                )
-            key = load_pem_private_key(pem_data, password)
+            key_data = None
 
-        return Credential(key, certificate, certificate_chain)
+        return load_pem_credential(cert_data, key_data, password)
 
 
 @dataclass(frozen=True)
@@ -166,10 +171,10 @@ class ECHKey:
 @dataclass(frozen=True)
 class TLSConfiguration:
     is_server: bool = False
-    """"""
+    """Whether this configuration is for a TLS server."""
 
     protocol: Protocol = Protocol.TLS
-    """"""
+    """TLS protocol variant to use."""
 
     minimum_version: int = TLSVersion.TLSv1_2
     """Minimum supported TLS version."""
