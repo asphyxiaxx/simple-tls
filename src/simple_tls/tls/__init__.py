@@ -25,6 +25,7 @@ from simple_tls.tls.config import (
     ECHKey,
     TLSConfiguration,
     load_ech_configs,
+    load_pem_credential,
     load_pem_ech_key,
     load_pem_private_key,
 )
@@ -99,6 +100,7 @@ __all__ = [
     "TicketContext",
     "VerifyMode",
     "load_ech_configs",
+    "load_pem_credential",
     "load_pem_ech_key",
     "load_pem_parameters",
     "load_pem_private_key",
