@@ -420,11 +420,7 @@ class FFDHKeyExchange(BaseKeyExchange):
 def load_pem_parameters(data: bytes) -> DHParameters:
     parameters = serialization.load_pem_parameters(data)
     parameter_numbers = parameters.parameter_numbers()
-    return DHParameters(
-        p=parameter_numbers.p,
-        g=parameter_numbers.g,
-        q=parameter_numbers.q,
-    )
+    return DHParameters(p=parameter_numbers.p, g=parameter_numbers.g)
 
 
 # ECDH key exchange
