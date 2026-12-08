@@ -75,14 +75,15 @@ class UntrustedRoot(VerificationError): ...
 class StoreBuilder:
     def __init__(self) -> None:
         # trust map: subject -> tuple of certs with that subject
-        self._trust_map: dict[x509.Name, tuple[x509.Certificate, ...]] = {}
+        self._trust_map: dict[x509.Name, frozenset[x509.Certificate]] = (
+            defaultdict(frozenset)
+        )
 
     def get_certificates(self) -> list[x509.Certificate]:
         return [cert for certs in self._trust_map.values() for cert in certs]
 
     def add_certificate(self, certificate: x509.Certificate) -> None:
-        existing = self._trust_map.get(certificate.subject, ())
-        self._trust_map[certificate.subject] = (*existing, certificate)
+        self._trust_map[certificate.subject] |= frozenset((certificate,))
 
     def load_locations(
         self,
@@ -100,7 +101,7 @@ class StoreBuilder:
             certs.extend(x509.load_pem_x509_certificates(pem_data))
 
         if capath:
-            path = Path(_ensure_str_path(capath))
+            path = Path(os.fsdecode(capath))
             if path.is_dir():
                 for file_path in path.iterdir():
                     if not file_path.is_file():
@@ -121,12 +122,12 @@ class StoreBuilder:
 
 class Store:
     def __init__(
-        self, trust_map: dict[x509.Name, tuple[x509.Certificate, ...]]
+        self, trust_map: dict[x509.Name, frozenset[x509.Certificate]]
     ) -> None:
         self._trust_map = trust_map
 
     @property
-    def trust_map(self) -> dict[x509.Name, tuple[x509.Certificate, ...]]:
+    def trust_map(self) -> dict[x509.Name, frozenset[x509.Certificate]]:
         return self._trust_map
 
 
@@ -495,16 +496,3 @@ def verify_ca_key_usage(
             " as it's key usage extension missing key_cert_sign"
         )
         raise PolicyViolationError(certificate, err_str)
-
-
-# Internal
-
-
-def _ensure_str_path(path_input: StrOrBytesPath) -> str:
-    if isinstance(path_input, bytes):
-        return path_input.decode("utf-8")
-
-    fspath = os.fspath(path_input)
-    if isinstance(fspath, bytes):
-        return fspath.decode("utf-8")
-    return fspath
