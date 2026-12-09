@@ -39,7 +39,7 @@ from simple_tls.tls.extensions import (
 )
 from simple_tls.tls.handshake_client import TLSHandshakeClient
 from simple_tls.tls.handshake_server import TLSHandshakeServer
-from simple_tls.tls.keyexchange import load_pem_parameters
+from simple_tls.tls.keyexchange import DHParameters
 from simple_tls.tls.messages import (
     CertificateRequest,
     CertificateRequestTLS12,
@@ -79,7 +79,7 @@ CLIENT_ED448_KEYFILE = data_file("client_ed448.key")
 
 
 class SessionHandler:
-    def __init__(self):
+    def __init__(self) -> None:
         self._sessions: list[TLSSession] = []
 
     def __call__(self, session: TLSSession) -> None:
@@ -126,17 +126,9 @@ def load_cafile(cafile: str = CAFILE):
     return builder.build()
 
 
-@functools.lru_cache(maxsize=16)
-def load_dhparams_file(dhparams_file: str = SERVER_DH_PARAMETERS_FILE):
-    with open(dhparams_file, "rb") as fp:
-        dh_parameters = load_pem_parameters(fp.read())
-    return dh_parameters
-
-
 def create_server_config(**kwargs: Any):
-    credential = Credential.from_certfile(
-        certfile=SERVER_RSA_CERTFILE,
-        keyfile=SERVER_RSA_KEYFILE,
+    credential = Credential.from_pem_file(
+        SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
     )
     kwargs.setdefault("credential", credential)
     kwargs.setdefault("castore", load_cafile())
@@ -413,7 +405,7 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
             maximum_version=version,
             cipher_suites=[cipher_suite],
             signing_signature_schemes=[],
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
         )
@@ -480,7 +472,7 @@ def test_tls12_with_rsa_pkcs1(cipher_suite, signature_scheme):
             maximum_version=version,
             cipher_suites=[cipher_suite],
             signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
         )
@@ -527,8 +519,10 @@ def test_tls1_with_dsa(version, cipher_suite):
             maximum_version=version,
             cipher_suites=[cipher_suite],
             signing_signature_schemes=[],
-            dh_parameters=load_dhparams_file(),
-            credential=Credential.from_certfile(
+            dh_parameters=DHParameters.from_pem_file(
+                SERVER_DH_PARAMETERS_FILE
+            ),
+            credential=Credential.from_pem_file(
                 SERVER_DSA_CERTFILE, SERVER_DSA_KEYFILE
             ),
         )
@@ -584,8 +578,10 @@ def test_tls12_with_dsa(cipher_suite, signature_scheme):
             maximum_version=version,
             cipher_suites=[cipher_suite],
             signing_signature_schemes=[signature_scheme],
-            dh_parameters=load_dhparams_file(),
-            credential=Credential.from_certfile(
+            dh_parameters=DHParameters.from_pem_file(
+                SERVER_DH_PARAMETERS_FILE
+            ),
+            credential=Credential.from_pem_file(
                 SERVER_DSA_CERTFILE, SERVER_DSA_KEYFILE
             ),
         )
@@ -633,7 +629,7 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
             maximum_version=version,
             cipher_suites=[cipher_suite],
             signing_signature_schemes=[],
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
             ),
         )
@@ -695,7 +691,7 @@ def test_tls12_with_ec_secp256r1(cipher_suite, signature_scheme):
             maximum_version=version,
             cipher_suites=[cipher_suite],
             signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
             ),
         )
@@ -1024,7 +1020,7 @@ def test_tls13_with_rsa_pkcs1(signature_scheme):
             minimum_version=version,
             maximum_version=version,
             signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
         )
@@ -1055,7 +1051,7 @@ def test_tls13_with_ec_secp256r1():
             minimum_version=version,
             maximum_version=version,
             signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
             ),
         )
@@ -1257,7 +1253,7 @@ def test_tls13_ech():
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            peer_ech_configs=[ech_config],
+            ech_config_list=serialize_ech_config_list(ech_config),
         )
     )
     server = TLSHandshakeServer(
@@ -1279,6 +1275,11 @@ def test_tls13_ech():
     assert_tls13_secret(client, server, Epoch.APPLICATION_DATA)
 
 
+def serialize_ech_config_list(ech_config: ECHConfig):
+    data = ech_config.to_bytes()
+    return len(data).to_bytes(2, "big") + data
+
+
 def test_tls13_ech_with_retry_config():
     version = TLSVersion.TLSv1_3
     ech_key = create_ech_key(config_id=123)
@@ -1289,7 +1290,7 @@ def test_tls13_ech_with_retry_config():
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            peer_ech_configs=[invalid_ech_config],
+            ech_config_list=serialize_ech_config_list(invalid_ech_config),
         )
     )
     server = TLSHandshakeServer(
@@ -1310,13 +1311,12 @@ def test_tls13_ech_with_retry_config():
 
     retry_configs = client.peer_ech_retry_configs
     assert retry_configs is not None
-    assert len(retry_configs) == 1
 
     client = TLSHandshakeClient(
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            peer_ech_configs=list(retry_configs),
+            ech_config_list=retry_configs,
         )
     )
     server = TLSHandshakeServer(
@@ -1347,7 +1347,7 @@ def test_tls13_ech_with_hello_retry_request():
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            peer_ech_configs=[ech_config],
+            ech_config_list=serialize_ech_config_list(ech_config),
             supported_groups=[
                 NamedGroup.SECP256R1,
                 NamedGroup.SECP384R1,
@@ -1391,7 +1391,7 @@ def test_tls13_ech_with_psk():
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            peer_ech_configs=[ech_config],
+            ech_config_list=serialize_ech_config_list(ech_config),
         ),
         new_session_callback=session_handler,
     )
@@ -1423,7 +1423,7 @@ def test_tls13_ech_with_psk():
         configuration=create_client_config(
             minimum_version=version,
             maximum_version=version,
-            peer_ech_configs=[ech_config],
+            ech_config_list=serialize_ech_config_list(ech_config),
             session=session_handler.pop(),
         ),
     )
@@ -1817,7 +1817,7 @@ def test_tls13_server_unsupported_signature_algorithm():
     )
     server = TLSHandshakeServer(
         configuration=create_server_config(
-            credential=Credential.from_certfile(
+            credential=Credential.from_pem_file(
                 SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
             ),
             minimum_version=TLSVersion.TLSv1_3,

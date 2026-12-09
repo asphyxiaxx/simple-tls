@@ -20,15 +20,7 @@
 
 from __future__ import annotations
 
-from simple_tls.tls.config import (
-    Credential,
-    ECHKey,
-    TLSConfiguration,
-    load_ech_configs,
-    load_pem_credential,
-    load_pem_ech_key,
-    load_pem_private_key,
-)
+from simple_tls.tls.config import Credential, ECHKey, TLSConfiguration
 from simple_tls.tls.connection import TLSConnection
 from simple_tls.tls.constants import (
     AlertDescription,
@@ -61,7 +53,7 @@ from simple_tls.tls.exceptions import (
 from simple_tls.tls.extensions import ECHConfig
 from simple_tls.tls.handshake_server import ClientHelloInfo, HandshakeContext
 from simple_tls.tls.key import BasePrivateKey
-from simple_tls.tls.keyexchange import DHParameters, load_pem_parameters
+from simple_tls.tls.keyexchange import DHParameters
 from simple_tls.tls.session import TicketAEAD, TicketContext, TLSSession
 
 __all__ = [
@@ -99,9 +91,4 @@ __all__ = [
     "TicketAEAD",
     "TicketContext",
     "VerifyMode",
-    "load_ech_configs",
-    "load_pem_credential",
-    "load_pem_ech_key",
-    "load_pem_parameters",
-    "load_pem_private_key",
 ]

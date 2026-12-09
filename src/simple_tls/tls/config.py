@@ -27,7 +27,6 @@ from typing import Any
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
-from simple_tls.codec import ParseError, Parser
 from simple_tls.crypto import hpke, pem
 from simple_tls.crypto.verification import Store
 from simple_tls.tls.constants import (
@@ -49,77 +48,13 @@ from simple_tls.tls.session import TicketAEAD, TLSSession
 from simple_tls.tls.utils import Buffer, StrOrBytesPath
 
 
-def load_pem_private_key(
-    data: Buffer,
-    password: bytes | None = None,
-) -> BasePrivateKey:
+def load_pem_private_key(data: Buffer, password: bytes | None) -> Any:
     key: Any
     if b"-----BEGIN OPENSSH PRIVATE KEY-----" in data:
         key = serialization.load_ssh_private_key(data, password)  # type: ignore
     else:
         key = serialization.load_pem_private_key(data, password)  # type: ignore
-    return map_private_key(key)
-
-
-def load_pem_credential(
-    cert_data: Buffer,
-    key_data: Buffer | None = None,
-    password: bytes | None = None,
-) -> Credential:
-    certificates = x509.load_pem_x509_certificates(cert_data)  # type: ignore
-    if not certificates:
-        raise ValueError("no certificates found in certfile")
-
-    certificate = certificates[0]
-    certificate_chain = tuple(certificates[1:])
-
-    key_data = cert_data if key_data is None else key_data
-    key = load_pem_private_key(key_data, password)
-    return Credential(key, certificate, certificate_chain)
-
-
-def load_ech_configs(data: Buffer) -> list[ECHConfig]:
-    """
-    Parses raw wire-format bytes (e.g., from DNS HTTPS records)
-    into structured ECHConfig objects.
-    """
-
-    configs: list[ECHConfig] = []
-    parser = Parser(bytes(data))
-    try:
-        with parser.assert_length(2) as end:
-            while parser.tell() < end:
-                configs.append(ECHConfig.parse(parser))
-    except ParseError:
-        pass
-    return configs
-
-
-def load_pem_ech_key(
-    data: Buffer,
-    password: bytes | None = None,
-    is_retry_config: bool = True,
-) -> ECHKey:
-    pos = 0
-    data_len = len(data)
-    while pos <= data_len:
-        result = pem.decode(data, pos=pos)
-        if result.marker == b"ECHCONFIG":
-            ech_configs_data = result.data
-            break
-        pos = result.endpos
-    else:
-        raise ValueError("ECHCONFIG marker not found")
-
-    ech_configs = load_ech_configs(ech_configs_data)
-    if len(ech_configs) != 1:
-        raise ValueError("only single ech config is allowed")
-
-    private_key = serialization.load_pem_private_key(data, password)  # type: ignore
-    if not isinstance(private_key, hpke.PrivateKeyTypes):  # type: ignore
-        raise ValueError("private key is not suitable for hpke")
-
-    return ECHKey(ech_configs[0], private_key, is_retry_config)  # type: ignore
+    return key
 
 
 @dataclass(frozen=True)
@@ -139,24 +74,44 @@ class Credential:
             )
 
     @classmethod
-    def from_certfile(
+    def from_pem(
         cls,
-        certfile: StrOrBytesPath,
-        keyfile: StrOrBytesPath | None = None,
+        certificate_pem: Buffer,
+        private_key_pem: Buffer,
+        password: bytes | None = None,
+    ) -> Credential:
+        certificates = x509.load_pem_x509_certificates(certificate_pem)  # type: ignore
+        if not certificates:
+            raise ValueError("no certificates found in certfile")
+
+        certificate = certificates[0]
+        certificate_chain = tuple(certificates[1:])
+        private_key = load_pem_private_key(private_key_pem, password)
+
+        return cls(
+            private_key=map_private_key(private_key),
+            certificate=certificate,
+            certificate_chain=certificate_chain,
+        )
+
+    @classmethod
+    def from_pem_file(
+        cls,
+        certificate_file: StrOrBytesPath,
+        private_key_file: StrOrBytesPath | None = None,
         password: bytes | None = None,
     ) -> Credential:
         """Loads TLS credential from PEM certificate and private key files."""
 
-        with open(certfile, "rb") as fp:
-            cert_data = fp.read()
+        with open(certificate_file, "rb") as fp:
+            cert_pem = fp.read()
 
-        if keyfile is not None:
-            with open(keyfile, "rb") as fp:
-                key_data = fp.read()
-        else:
-            key_data = None
+        key_pem = cert_pem
+        if private_key_file is not None:
+            with open(private_key_file, "rb") as fp:
+                key_pem = fp.read()
 
-        return load_pem_credential(cert_data, key_data, password)
+        return cls.from_pem(cert_pem, key_pem, password)
 
 
 @dataclass(frozen=True)
@@ -166,6 +121,66 @@ class ECHKey:
     ech_config: ECHConfig
     private_key: hpke.PrivateKeyTypes
     is_retry_config: bool
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.private_key, hpke.PrivateKeyTypes):  # type: ignore
+            raise ValueError("unsupported private key type for HPKE")
+
+    @classmethod
+    def from_pem(
+        cls,
+        ech_config_pem: Buffer,
+        private_key_pem: Buffer,
+        password: bytes | None = None,
+        *,
+        for_retry: bool = True,
+    ) -> ECHKey:
+        pos = 0
+        data_len = len(ech_config_pem)
+
+        while pos < data_len:
+            result = pem.decode(ech_config_pem, pos=pos)
+            if result.marker == b"ECHCONFIG":
+                ech_list_bytes = result.data
+                break
+            pos = result.endpos
+        else:
+            raise ValueError("missing 'ECHCONFIG' marker")
+
+        if len(ech_list_bytes) < 2:
+            raise ValueError("invalid ECHConfigList data")
+
+        entries_length = int.from_bytes(ech_list_bytes[:2], "big")
+        entries_bytes = ech_list_bytes[2:]
+
+        if entries_length != len(entries_bytes):
+            raise ValueError("invalid ECHConfigList length")
+
+        ech_config = ECHConfig.from_bytes(entries_bytes)
+        private_key = load_pem_private_key(private_key_pem, password)
+
+        return cls(
+            ech_config=ech_config,
+            private_key=private_key,
+            is_retry_config=for_retry,
+        )
+
+    @classmethod
+    def from_pem_file(
+        cls,
+        ech_config_file: StrOrBytesPath,
+        private_key_file: StrOrBytesPath | None = None,
+        password: bytes | None = None,
+    ) -> ECHKey:
+        with open(ech_config_file, "rb") as fp:
+            ech_config_pem = fp.read()
+
+        key_pem = ech_config_pem
+        if private_key_file is not None:
+            with open(private_key_file, "rb") as fp:
+                key_pem = fp.read()
+
+        return cls.from_pem(ech_config_pem, key_pem, password)
 
 
 @dataclass(frozen=True)
@@ -266,7 +281,7 @@ class TLSConfiguration:
     """Application-Layer Protocol Settings (ALPS) mapped by ALPN protocol name.
     """
 
-    peer_ech_configs: Sequence[ECHConfig] | None = None
+    ech_config_list: bytes | None = None
     """Peer encrypted ClientHello (ECH) configuration."""
 
     ech_keys: Sequence[ECHKey] | None = None

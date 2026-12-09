@@ -53,7 +53,6 @@ from simple_tls.tls.exceptions import (
     TLSWantReadError,
     TLSZeroReturnError,
 )
-from simple_tls.tls.extensions import ECHConfig
 from simple_tls.tls.handshake import TLSHandshake, TrafficContext
 from simple_tls.tls.handshake_client import (
     NewSessionCallback,
@@ -405,11 +404,8 @@ class TLSConnection:
     def get_peer_application_settings(self) -> bytes | None:
         return self._handshake.peer_application_settings
 
-    def get_peer_ech_retry_configs(self) -> list[ECHConfig] | None:
-        ech_retry_configs = self._handshake.peer_ech_retry_configs
-        if ech_retry_configs is not None:
-            return list(ech_retry_configs)
-        return None
+    def get_peer_ech_retry_configs(self) -> bytes | None:
+        return self._handshake.peer_ech_retry_configs
 
     def get_peer_certificate(self) -> x509.Certificate | None:
         return self._handshake.peer_certificate

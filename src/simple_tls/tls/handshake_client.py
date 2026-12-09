@@ -21,10 +21,10 @@
 from __future__ import annotations
 
 import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from typing import cast
 
-from simple_tls.codec import Parser, Writer
+from simple_tls.codec import ParseError, Parser, Writer
 from simple_tls.crypto import hpke
 from simple_tls.crypto.constant_time import compare_digest
 from simple_tls.crypto.utils import (
@@ -244,7 +244,7 @@ class TLSHandshakeClient(TLSHandshake):
         # Peer state
         self._peer_cookie: bytes | None = None
         self._peer_key: bytes | None = None
-        self._peer_ech_retry_configs: tuple[ECHConfig, ...] | None = None
+        self._peer_ech_retry_configs: bytes | None = None
         self._peer_cert_request: (
             CertificateRequest
             | CertificateRequestTLS12
@@ -313,7 +313,7 @@ class TLSHandshakeClient(TLSHandshake):
         return None
 
     @property
-    def peer_ech_retry_configs(self) -> tuple[ECHConfig, ...] | None:
+    def peer_ech_retry_configs(self) -> bytes | None:
         return self._peer_ech_retry_configs
 
     def trigger_post_handshake(self) -> None:
@@ -345,8 +345,8 @@ class TLSHandshakeClient(TLSHandshake):
                     self._key_exchanges[group.id] = kex
 
             # ECH
-            if configuration.peer_ech_configs is not None:
-                ctx = self._select_ech_config(configuration.peer_ech_configs)
+            if configuration.ech_config_list is not None:
+                ctx = self._select_ech_config(configuration.ech_config_list)
                 if ctx is not None:
                     self._ech_context = ctx
                     self._inner_transcript = Transcript()
@@ -2272,7 +2272,7 @@ class TLSHandshakeClient(TLSHandshake):
                     raise AlertIllegalParameter(
                         "received unexpected ECH extension"
                     )
-                self._peer_ech_retry_configs = tuple(ech_ext.retry_configs)
+                self._peer_ech_retry_configs = ech_ext.to_bytes()
 
             # Early data extension
             early_data_ext = extensions.get(EarlyDataServerExtension)
@@ -2459,45 +2459,54 @@ class TLSHandshakeClient(TLSHandshake):
         return session
 
     @staticmethod
-    def _select_ech_config(configs: Sequence[ECHConfig]) -> ECHContext | None:
-        for config in configs:
-            if not config.supported():
-                continue
+    def _select_ech_config(config_list: bytes) -> ECHContext | None:
+        parser = Parser(config_list)
+        try:
+            end = parser.read_int(2)
 
-            for cipher_suite in config.cipher_suites:
-                kem_id = config.kem_id
-                kdf_id, aead_id = cipher_suite
-                try:
-                    kem = hpke.KEM.from_id(kem_id)
-                    kdf = hpke.KDF.from_id(kdf_id)
-                    aead = hpke.AEAD.from_id(aead_id)
-                    suite = hpke.Suite(kem, kdf, aead)
-                    peer_public_key = kem.decode_public_key(config.public_key)
-                except ValueError:
+            while parser.tell() < end:
+                config = ECHConfig.parse(parser)
+                if not config.supported():
                     continue
-                break
-            else:
-                continue
 
-            info = b"tls ech" + b"\x00" + config.to_bytes()
-            enc, ctx = suite.setup_send(peer_public_key, info)
-            config_id = config.config_id
-            public_name = config.public_name
-            maximum_name_length = config.maximum_name_length
-            extensions = config.extensions
+                for cipher_suite in config.cipher_suites:
+                    kem_id = config.kem_id
+                    kdf_id, aead_id = cipher_suite
+                    try:
+                        kem = hpke.KEM.from_id(kem_id)
+                        kdf = hpke.KDF.from_id(kdf_id)
+                        aead = hpke.AEAD.from_id(aead_id)
+                    except ValueError:
+                        continue
+                    try:
+                        public_key = kem.decode_public_key(config.public_key)
+                    except ValueError:
+                        return None
+                    break
+                else:
+                    continue
 
-            return ECHContext(
-                kdf_id=kdf_id,
-                aead_id=aead_id,
-                kem_id=kem_id,
-                config_id=config_id,
-                public_name=public_name,
-                maximum_name_length=maximum_name_length,
-                extensions=extensions,
-                enc=enc,
-                hpke_context=ctx,
-            )
+                info = b"tls ech" + b"\x00" + config.to_bytes()
+                suite = hpke.Suite(kem, kdf, aead)
+                enc, ctx = suite.setup_send(public_key, info)
+                config_id = config.config_id
+                public_name = config.public_name
+                maximum_name_length = config.maximum_name_length
+                extensions = config.extensions
 
+                return ECHContext(
+                    kdf_id=kdf_id,
+                    aead_id=aead_id,
+                    kem_id=kem_id,
+                    config_id=config_id,
+                    public_name=public_name,
+                    maximum_name_length=maximum_name_length,
+                    extensions=extensions,
+                    enc=enc,
+                    hpke_context=ctx,
+                )
+        except ParseError:
+            pass
         return None
 
     @classmethod

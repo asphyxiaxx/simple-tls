@@ -78,11 +78,7 @@ from simple_tls.tls.enums import (
     Protocol,
     Status,
 )
-from simple_tls.tls.extensions import (
-    ECHConfig,
-    Extensions,
-    StatusRequestCertExtension,
-)
+from simple_tls.tls.extensions import Extensions, StatusRequestCertExtension
 from simple_tls.tls.key import (
     DSA_SIGNATURE_SCHEMES,
     ECDSA_SIGNATURE_SCHEMES,
@@ -454,7 +450,7 @@ class TLSHandshake:
         return None
 
     @property
-    def peer_ech_retry_configs(self) -> tuple[ECHConfig, ...] | None:
+    def peer_ech_retry_configs(self) -> bytes | None:
         return None
 
     @property

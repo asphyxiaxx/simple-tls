@@ -34,6 +34,7 @@ from simple_tls.crypto.utils import (
     int_to_bytes,
 )
 from simple_tls.tls.constants import KeyExchange, NamedGroup
+from simple_tls.tls.utils import Buffer, StrOrBytesPath
 
 
 class BaseKeyExchange:
@@ -362,6 +363,18 @@ class DHParameters:
     def generate_private_key(self) -> dh.DHPrivateKey:
         return self._parameters.generate_private_key()
 
+    @classmethod
+    def from_pem(cls, data: Buffer) -> DHParameters:
+        parameters = serialization.load_pem_parameters(data)
+        parameter_numbers = parameters.parameter_numbers()
+        return cls(p=parameter_numbers.p, g=parameter_numbers.g)
+
+    @classmethod
+    def from_pem_file(cls, file: StrOrBytesPath) -> DHParameters:
+        with open(file, "rb") as fp:
+            data = fp.read()
+        return cls.from_pem(data)
+
     @property
     def parameter_numbers(self) -> dh.DHParameterNumbers:
         return self._parameter_numbers
@@ -415,12 +428,6 @@ class FFDHKeyExchange(BaseKeyExchange):
         key_share = self.generate_share()
         shared_secret = self.exchange(peer_public)
         return (key_share, shared_secret)
-
-
-def load_pem_parameters(data: bytes) -> DHParameters:
-    parameters = serialization.load_pem_parameters(data)
-    parameter_numbers = parameters.parameter_numbers()
-    return DHParameters(p=parameter_numbers.p, g=parameter_numbers.g)
 
 
 # ECDH key exchange
