@@ -133,7 +133,7 @@ class ECHKey:
         private_key_pem: Buffer,
         password: bytes | None = None,
         *,
-        for_retry: bool = True,
+        is_retry_config: bool = True,
     ) -> ECHKey:
         pos = 0
         data_len = len(ech_config_pem)
@@ -162,7 +162,7 @@ class ECHKey:
         return cls(
             ech_config=ech_config,
             private_key=private_key,
-            is_retry_config=for_retry,
+            is_retry_config=is_retry_config,
         )
 
     @classmethod
