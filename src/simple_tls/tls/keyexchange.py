@@ -596,25 +596,20 @@ def get_key_exchange(group: NamedGroup) -> BaseKeyExchange | None:
     return None
 
 
-ECC_GROUPS = (
-    NamedGroup.SECP192R1,
-    NamedGroup.SECP224R1,
+SUPPORTED_GROUPS = (
+    NamedGroup.X25519MLKEM768,
+    NamedGroup.X25519,
+    NamedGroup.SECP256R1MLKEM768,
+    NamedGroup.SECP384R1MLKEM1024,
     NamedGroup.SECP256R1,
     NamedGroup.SECP384R1,
     NamedGroup.SECP521R1,
-    NamedGroup.X25519,
     NamedGroup.X448,
-)
-FFDHE_GROUPS = (
+    NamedGroup.SECP224R1,
+    NamedGroup.SECP192R1,
     NamedGroup.FFDHE2048,
     NamedGroup.FFDHE3072,
     NamedGroup.FFDHE4096,
     NamedGroup.FFDHE6144,
     NamedGroup.FFDHE8192,
 )
-KEM_GROUPS = (
-    NamedGroup.SECP256R1MLKEM768,
-    NamedGroup.X25519MLKEM768,
-    NamedGroup.SECP384R1MLKEM1024,
-)
-SUPPORTED_GROUPS = ECC_GROUPS + FFDHE_GROUPS + KEM_GROUPS
