@@ -82,15 +82,6 @@ class Authentication(enum.IntEnum):
     NONE = enum.auto()
 
 
-class SignatureType(enum.IntEnum):
-    RSA_PKCS1 = enum.auto()
-    RSA_PSS_RSAE = enum.auto()
-    RSA_PSS_PSS = enum.auto()
-    DSA = enum.auto()
-    ECDSA = enum.auto()
-    EDDSA = enum.auto()
-
-
 # TLS constants
 
 
@@ -351,8 +342,7 @@ class _SigScheme:
     signature_algorithm: int
     minimum_version: int
     maximum_version: int
-    signature_type: SignatureType
-    digest: HashAlgorithm | None
+    digest: HashAlgorithm
     id: int = field(init=False)
 
     def __post_init__(self) -> None:
@@ -374,7 +364,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.RSA_PKCS1,
         digest=HashAlgorithm.MD5,
     )
 
@@ -383,7 +372,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.RSA_PKCS1,
         digest=HashAlgorithm.SHA1,
     )
 
@@ -392,7 +380,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.RSA_PKCS1,
         digest=HashAlgorithm.SHA224,
     )
 
@@ -401,7 +388,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.RSA_PKCS1,
         digest=HashAlgorithm.SHA256,
     )
 
@@ -410,7 +396,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.RSA_PKCS1,
         digest=HashAlgorithm.SHA384,
     )
 
@@ -419,7 +404,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.RSA_PKCS1,
         digest=HashAlgorithm.SHA512,
     )
 
@@ -428,7 +412,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA256,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.RSA_PSS_RSAE,
         digest=HashAlgorithm.SHA256,
     )
 
@@ -437,7 +420,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA384,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.RSA_PSS_RSAE,
         digest=HashAlgorithm.SHA384,
     )
 
@@ -446,7 +428,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA512,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.RSA_PSS_RSAE,
         digest=HashAlgorithm.SHA512,
     )
 
@@ -455,7 +436,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA256,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.RSA_PSS_PSS,
         digest=HashAlgorithm.SHA256,
     )
 
@@ -464,7 +444,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA384,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.RSA_PSS_PSS,
         digest=HashAlgorithm.SHA384,
     )
 
@@ -473,7 +452,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA512,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.RSA_PSS_PSS,
         digest=HashAlgorithm.SHA512,
     )
 
@@ -482,7 +460,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.DSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.DSA,
         digest=HashAlgorithm.SHA1,
     )
 
@@ -491,7 +468,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.DSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.DSA,
         digest=HashAlgorithm.SHA224,
     )
 
@@ -500,7 +476,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.DSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.DSA,
         digest=HashAlgorithm.SHA256,
     )
 
@@ -509,7 +484,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.DSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.DSA,
         digest=HashAlgorithm.SHA384,
     )
 
@@ -518,7 +492,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.DSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.DSA,
         digest=HashAlgorithm.SHA512,
     )
 
@@ -527,7 +500,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ECDSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.ECDSA,
         digest=HashAlgorithm.SHA1,
     )
 
@@ -536,7 +508,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ECDSA,
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
-        signature_type=SignatureType.ECDSA,
         digest=HashAlgorithm.SHA224,
     )
 
@@ -545,7 +516,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ECDSA,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.ECDSA,
         digest=HashAlgorithm.SHA256,
     )
 
@@ -554,7 +524,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ECDSA,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.ECDSA,
         digest=HashAlgorithm.SHA384,
     )
 
@@ -563,7 +532,6 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ECDSA,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.ECDSA,
         digest=HashAlgorithm.SHA512,
     )
 
@@ -572,8 +540,7 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ED25519,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.EDDSA,
-        digest=None,
+        digest=HashAlgorithm.NONE,
     )
 
     ED448 = _SigScheme(
@@ -581,8 +548,7 @@ class SignatureScheme(TLSEnum):
         signature_algorithm=SignatureAlgorithm.ED448,
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_3,
-        signature_type=SignatureType.EDDSA,
-        digest=None,
+        digest=HashAlgorithm.NONE,
     )
 
     @property
@@ -606,11 +572,7 @@ class SignatureScheme(TLSEnum):
         return self.value.hash_algorithm
 
     @property
-    def signature_type(self) -> SignatureType:
-        return self.value.signature_type
-
-    @property
-    def digest(self) -> HashAlgorithm | None:
+    def digest(self) -> HashAlgorithm:
         return self.value.digest
 
     def __hash__(self) -> int:

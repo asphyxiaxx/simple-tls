@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import cast
 
 from cryptography import exceptions, x509
@@ -39,23 +40,17 @@ from cryptography.hazmat.primitives.asymmetric.types import (
     PublicKeyTypes,
 )
 
-from simple_tls.tls.constants import (
-    HashAlgorithm,
-    NamedGroup,
-    SignatureScheme,
-    SignatureType,
-)
+from simple_tls.tls.constants import HashAlgorithm, NamedGroup, SignatureScheme
 from simple_tls.tls.utils import MD5SHA1, MD5SHA1Hash, get_algorithm
 
 
 def _get_digest(
     signature_scheme: SignatureScheme | None,
-    expected_sigtype: SignatureType,
+    expected_sigschemes: Sequence[SignatureScheme],
 ) -> int:
     if signature_scheme is not None:
-        if signature_scheme.signature_type != expected_sigtype:
+        if signature_scheme not in expected_sigschemes:
             raise ValueError(f"invalid signature_scheme '{signature_scheme}'")
-        assert signature_scheme.digest is not None
         return signature_scheme.digest
     return HashAlgorithm.SHA1
 
@@ -101,43 +96,34 @@ class RSAPrivateKey(BasePrivateKey):
         data: bytes,
         signature_scheme: SignatureScheme | None,
     ) -> bytes:
+        p: padding.AsymmetricPadding
+
         if signature_scheme is not None:
-            if signature_scheme.signature_type not in (
-                SignatureType.RSA_PKCS1,
-                SignatureType.RSA_PSS_RSAE,
-                SignatureType.RSA_PSS_PSS,
-            ):
+            if signature_scheme not in RSA_SIGNATURE_SCHEMES:
                 raise ValueError(
                     f"invalid signature_scheme '{signature_scheme}'"
                 )
 
-            assert signature_scheme.digest is not None
-
-            signature_type = signature_scheme.signature_type
             algorithm = get_algorithm(signature_scheme.digest)
             hashobj = hashes.Hash(algorithm)
+
+            if signature_scheme in RSA_PKCS1_SIGNATURE_SCHEMES:
+                p = padding.PKCS1v15()
+            else:
+                p = padding.PSS(
+                    mgf=padding.MGF1(algorithm),
+                    salt_length=algorithm.digest_size,
+                )
         else:
-            signature_type = SignatureType.RSA_PKCS1
             algorithm = cast(hashes.HashAlgorithm, MD5SHA1())
             hashobj = cast(hashes.Hash, MD5SHA1Hash())
+            p = padding.PKCS1v15()
 
         hashobj.update(data)
         data_hash = hashobj.finalize()
+        prehashed = utils.Prehashed(algorithm)
 
-        p: padding.AsymmetricPadding
-        if signature_type == SignatureType.RSA_PKCS1:
-            p = padding.PKCS1v15()
-        else:
-            p = padding.PSS(
-                mgf=padding.MGF1(algorithm),
-                salt_length=algorithm.digest_size,
-            )
-
-        return self._key.sign(
-            data=data_hash,
-            padding=p,
-            algorithm=utils.Prehashed(algorithm),
-        )
+        return self._key.sign(data_hash, p, prehashed)
 
     def decrypt(self, ciphertext: bytes) -> bytes | None:
         try:
@@ -160,45 +146,34 @@ class RSAPublicKey(BasePublicKey):
         data: bytes,
         signature_scheme: SignatureScheme | None,
     ) -> None:
+        p: padding.AsymmetricPadding
+
         if signature_scheme is not None:
-            if signature_scheme.signature_type not in (
-                SignatureType.RSA_PKCS1,
-                SignatureType.RSA_PSS_RSAE,
-                SignatureType.RSA_PSS_PSS,
-            ):
+            if signature_scheme not in RSA_SIGNATURE_SCHEMES:
                 raise ValueError(
                     f"invalid signature_scheme '{signature_scheme}'"
                 )
 
-            assert signature_scheme.digest is not None
-
-            signature_type = signature_scheme.signature_type
             algorithm = get_algorithm(signature_scheme.digest)
             hashobj = hashes.Hash(algorithm)
+
+            if signature_scheme in RSA_PKCS1_SIGNATURE_SCHEMES:
+                p = padding.PKCS1v15()
+            else:
+                p = padding.PSS(
+                    mgf=padding.MGF1(algorithm),
+                    salt_length=algorithm.digest_size,
+                )
         else:
-            signature_type = SignatureType.RSA_PKCS1
             algorithm = cast(hashes.HashAlgorithm, MD5SHA1())
             hashobj = cast(hashes.Hash, MD5SHA1Hash())
+            p = padding.PKCS1v15()
 
         hashobj.update(data)
         data_hash = hashobj.finalize()
-
-        p: padding.AsymmetricPadding
-        if signature_type == SignatureType.RSA_PKCS1:
-            p = padding.PKCS1v15()
-        else:
-            p = padding.PSS(
-                mgf=padding.MGF1(algorithm),
-                salt_length=algorithm.digest_size,
-            )
-
+        prehashed = utils.Prehashed(algorithm)
         try:
-            self._key.verify(
-                signature=signature,
-                data=data_hash,
-                padding=p,
-                algorithm=utils.Prehashed(algorithm),
-            )
+            self._key.verify(signature, data_hash, p, prehashed)
         except exceptions.InvalidSignature:
             raise InvalidSignature from None
 
@@ -227,7 +202,7 @@ class DSAPrivateKey(BasePrivateKey):
         data: bytes,
         signature_scheme: SignatureScheme | None,
     ) -> bytes:
-        digest = _get_digest(signature_scheme, SignatureType.DSA)
+        digest = _get_digest(signature_scheme, DSA_SIGNATURE_SCHEMES)
         algorithm = get_algorithm(digest)
         return self._key.sign(data, algorithm)
 
@@ -246,7 +221,7 @@ class DSAPublicKey(BasePublicKey):
         data: bytes,
         signature_scheme: SignatureScheme | None,
     ) -> None:
-        digest = _get_digest(signature_scheme, SignatureType.DSA)
+        digest = _get_digest(signature_scheme, DSA_SIGNATURE_SCHEMES)
         algorithm = get_algorithm(digest)
         try:
             self._key.verify(signature, data, algorithm)
@@ -287,9 +262,11 @@ class ECPrivateKey(BasePrivateKey):
         return ECPublicKey(self._key.public_key())
 
     def sign(
-        self, data: bytes, signature_scheme: SignatureScheme | None
+        self,
+        data: bytes,
+        signature_scheme: SignatureScheme | None,
     ) -> bytes:
-        digest = _get_digest(signature_scheme, SignatureType.ECDSA)
+        digest = _get_digest(signature_scheme, ECDSA_SIGNATURE_SCHEMES)
         algorithm = get_algorithm(digest)
         return self._key.sign(data, ec.ECDSA(algorithm))
 
@@ -308,7 +285,7 @@ class ECPublicKey(BasePublicKey):
         data: bytes,
         signature_scheme: SignatureScheme | None,
     ) -> None:
-        digest = _get_digest(signature_scheme, SignatureType.ECDSA)
+        digest = _get_digest(signature_scheme, ECDSA_SIGNATURE_SCHEMES)
         algorithm = get_algorithm(digest)
         try:
             self._key.verify(signature, data, ec.ECDSA(algorithm))

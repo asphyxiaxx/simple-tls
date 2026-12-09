@@ -905,17 +905,13 @@ class TLSHandshake:
 
         sigschemes: tuple[SignatureScheme, ...] = ()
         if public_key_oid == PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
-            if version >= TLSVersion.TLSv1_3:
-                # RFC 8446
-                # RSA signatures MUST use an RSASSA-PSS algorithm, regardless
-                # of whether RSASSA-PKCS1-v1_5 algorithms appear in
-                # "signature_algorithms"
-                sigschemes = RSA_PSS_RSAE_SIGNATURE_SCHEMES
-            elif version == TLSVersion.TLSv1_2:
-                sigschemes = (
-                    RSA_PKCS1_SIGNATURE_SCHEMES
-                    + RSA_PSS_RSAE_SIGNATURE_SCHEMES
-                )
+            # RFC 8446
+            # RSA signatures MUST use an RSASSA-PSS algorithm, regardless
+            # of whether RSASSA-PKCS1-v1_5 algorithms appear in
+            # "signature_algorithms"
+            sigschemes = RSA_PSS_RSAE_SIGNATURE_SCHEMES
+            if version == TLSVersion.TLSv1_2:
+                sigschemes += RSA_PKCS1_SIGNATURE_SCHEMES
         elif public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
             sigschemes = RSA_PSS_PSS_SIGNATURE_SCHEMES
         elif public_key_oid == PublicKeyAlgorithmOID.DSA:

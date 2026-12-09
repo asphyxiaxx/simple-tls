@@ -67,7 +67,6 @@ from simple_tls.tls.constants import (
     NamedGroup,
     PSKKeyExchangeMode,
     SignatureScheme,
-    SignatureType,
     Symmetric,
     TLSVersion,
 )
@@ -118,7 +117,14 @@ from simple_tls.tls.extensions import (
     SupportedVersionsServerExtension,
 )
 from simple_tls.tls.handshake import ECHContext, Handshake, TLSHandshake
-from simple_tls.tls.key import RSAPrivateKey, load_certificate_public_key
+from simple_tls.tls.key import (
+    DSA_SIGNATURE_SCHEMES,
+    ECDSA_SIGNATURE_SCHEMES,
+    EDDSA_SIGNATURE_SCHEMES,
+    RSA_SIGNATURE_SCHEMES,
+    RSAPrivateKey,
+    load_certificate_public_key,
+)
 from simple_tls.tls.keyexchange import (
     BaseKeyExchange,
     DHParameters,
@@ -732,22 +738,22 @@ class TLSHandshakeServer(TLSHandshake):
             if version == TLSVersion.TLSv1_2:
                 cert_types = []
                 sigschemes = self._signature_schemes
-                sig_types = {s.signature_type for s in sigschemes}
+                sigschemes_set = set(sigschemes)
 
-                if sig_types & {
-                    SignatureType.RSA_PKCS1,
-                    SignatureType.RSA_PSS_RSAE,
-                    SignatureType.RSA_PSS_PSS,
-                }:
+                if not sigschemes_set.isdisjoint(RSA_SIGNATURE_SCHEMES):
                     cert_types.append(ClientCertificateType.RSA_SIGN)
-                if sig_types & {SignatureType.ECDSA, SignatureType.EDDSA}:
+                if not sigschemes_set.isdisjoint(ECDSA_SIGNATURE_SCHEMES):
                     cert_types.append(ClientCertificateType.ECDSA_SIGN)
-                if SignatureType.DSA in sig_types:
+                if not sigschemes_set.isdisjoint(EDDSA_SIGNATURE_SCHEMES):
+                    cert_types.append(ClientCertificateType.ECDSA_SIGN)
+                if not sigschemes_set.isdisjoint(DSA_SIGNATURE_SCHEMES):
                     cert_types.append(ClientCertificateType.DSS_SIGN)
+
                 if not cert_types:
                     raise AlertInternalError(
                         "no supported signature algorithms"
                     )
+                sigschemes_set.isdisjoint
 
                 cert_request = CertificateRequestTLS12(
                     certificate_types=cert_types,

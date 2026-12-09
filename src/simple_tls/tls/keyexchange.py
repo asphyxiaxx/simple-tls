@@ -365,7 +365,7 @@ class DHParameters:
 
     @classmethod
     def from_pem(cls, data: Buffer) -> DHParameters:
-        parameters = serialization.load_pem_parameters(data)
+        parameters = serialization.load_pem_parameters(data)  # type: ignore
         parameter_numbers = parameters.parameter_numbers()
         return cls(p=parameter_numbers.p, g=parameter_numbers.g)
 
