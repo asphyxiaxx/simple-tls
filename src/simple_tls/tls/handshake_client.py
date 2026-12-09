@@ -2463,6 +2463,8 @@ class TLSHandshakeClient(TLSHandshake):
         parser = Parser(config_list)
         try:
             end = parser.read_int(2)
+            if parser.remaining() < end:
+                return None
 
             while parser.tell() < end:
                 config = ECHConfig.parse(parser)

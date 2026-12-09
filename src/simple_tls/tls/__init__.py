@@ -50,7 +50,6 @@ from simple_tls.tls.exceptions import (
     TLSWantReadError,
     TLSZeroReturnError,
 )
-from simple_tls.tls.extensions import ECHConfig
 from simple_tls.tls.handshake_server import ClientHelloInfo, HandshakeContext
 from simple_tls.tls.key import BasePrivateKey
 from simple_tls.tls.keyexchange import DHParameters
@@ -66,7 +65,6 @@ __all__ = [
     "Credential",
     "DHParameters",
     "Direction",
-    "ECHConfig",
     "ECHKey",
     "ECHStatus",
     "EarlyDataStatus",
