@@ -416,14 +416,6 @@ def load_certificate_public_key(
     return map_public_key(certificate.public_key())
 
 
-def key_matches_certificate(
-    certificate: x509.Certificate,
-    private_key: BasePrivateKey,
-) -> bool:
-    public_key = load_certificate_public_key(certificate)
-    return public_key == private_key.public_key()
-
-
 ECDSA_SIGNATURE_SCHEMES = (
     SignatureScheme.ECDSA_SHA224,
     SignatureScheme.ECDSA_SHA1,
