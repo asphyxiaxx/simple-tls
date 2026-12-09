@@ -2107,7 +2107,10 @@ class TLSHandshakeServer(TLSHandshake):
 
             info = b"tls ech" + b"\x00" + ech_config.to_bytes()
             try:
-                suite = hpke.create_suite(ech_config.kem_id, kdf_id, aead_id)
+                kem = hpke.KEM.from_id(ech_config.kem_id)
+                kdf = hpke.KDF.from_id(kdf_id)
+                aead = hpke.AEAD.from_id(aead_id)
+                suite = hpke.Suite(kem, kdf, aead)
                 ctx = suite.setup_recv(ech_ext.enc, ech_key.private_key, info)
             except ValueError:
                 continue

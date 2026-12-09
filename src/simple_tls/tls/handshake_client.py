@@ -2468,10 +2468,11 @@ class TLSHandshakeClient(TLSHandshake):
                 kem_id = config.kem_id
                 kdf_id, aead_id = cipher_suite
                 try:
-                    suite = hpke.create_suite(kem_id, kdf_id, aead_id)
-                    peer_public_key = suite.kem.deserialize_public_key(
-                        config.public_key
-                    )
+                    kem = hpke.KEM.from_id(kem_id)
+                    kdf = hpke.KDF.from_id(kdf_id)
+                    aead = hpke.AEAD.from_id(aead_id)
+                    suite = hpke.Suite(kem, kdf, aead)
+                    peer_public_key = kem.decode_public_key(config.public_key)
                 except ValueError:
                     continue
                 break
