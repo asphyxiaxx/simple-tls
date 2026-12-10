@@ -125,6 +125,12 @@ class ECHKey:
     def __post_init__(self) -> None:
         if not isinstance(self.private_key, hpke.PrivateKeyTypes):  # type: ignore
             raise ValueError("unsupported private key type for HPKE")
+        kem = hpke.KEM.from_id(self.ech_config.kem_id)
+        public_key = kem.decode_public_key(self.ech_config.public_key)
+        if self.private_key.public_key() != public_key:
+            raise ValueError(
+                "private key does not match ech_config public key"
+            )
 
     @classmethod
     def from_pem(
