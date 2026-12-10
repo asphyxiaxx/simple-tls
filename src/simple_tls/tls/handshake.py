@@ -876,20 +876,18 @@ class TLSHandshake:
     ) -> bool:
         assert version <= TLSVersion.TLSv1_2
 
-        if public_key_oid == PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
+        if public_key_oid in (
+            PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5,
+            PublicKeyAlgorithmOID.EC_PUBLIC_KEY,
+            PublicKeyAlgorithmOID.DSA,
+        ):
             return True
-        if public_key_oid == PublicKeyAlgorithmOID.DSA:
+        if version == TLSVersion.TLSv1_2 and public_key_oid in (
+            PublicKeyAlgorithmOID.ED25519,
+            PublicKeyAlgorithmOID.ED448,
+            PublicKeyAlgorithmOID.RSASSA_PSS,
+        ):
             return True
-        if public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
-            return True
-        if version == TLSVersion.TLSv1_2:
-            if public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
-                return True
-            if public_key_oid in (
-                PublicKeyAlgorithmOID.ED25519,
-                PublicKeyAlgorithmOID.ED448,
-            ):
-                return True
         if exception is not None:
             raise exception
         return False
@@ -919,12 +917,12 @@ class TLSHandshake:
         elif public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
             if version >= TLSVersion.TLSv1_3:
                 assert isinstance(public_key, ECPublicKey)
-                group_id = public_key.group
-                if group_id == NamedGroup.SECP256R1:
+                group = public_key.group
+                if group == NamedGroup.SECP256R1:
                     sigschemes = (SignatureScheme.ECDSA_SECP256R1_SHA256,)
-                elif group_id == NamedGroup.SECP384R1:
+                elif group == NamedGroup.SECP384R1:
                     sigschemes = (SignatureScheme.ECDSA_SECP384R1_SHA384,)
-                elif group_id == NamedGroup.SECP521R1:
+                elif group == NamedGroup.SECP521R1:
                     sigschemes = (SignatureScheme.ECDSA_SECP521R1_SHA512,)
             else:
                 sigschemes = ECDSA_SIGNATURE_SCHEMES
