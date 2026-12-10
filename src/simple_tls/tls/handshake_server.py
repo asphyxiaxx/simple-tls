@@ -248,7 +248,6 @@ class TLSHandshakeServer(TLSHandshake):
         self._public_server_name: bytes | None = None
         self._ack_server_name: bool = False
         self._cookie: bytes | None = None
-        self._group: NamedGroup | None = None
         self._group_hrr: NamedGroup | None = None
         self._psk_index: int | None = None
         self._npn_expected: bool = False

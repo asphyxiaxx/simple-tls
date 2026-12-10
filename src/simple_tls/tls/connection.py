@@ -36,6 +36,7 @@ from simple_tls.tls.constants import (
     CipherSuite,
     ContentType,
     KeyUpdateMessageType,
+    NamedGroup,
     TLSVersion,
 )
 from simple_tls.tls.enums import (
@@ -180,6 +181,10 @@ class TLSConnection:
     @property
     def cipher_suite(self) -> CipherSuite | None:
         return self._handshake.cipher_suite
+
+    @property
+    def group(self) -> NamedGroup | None:
+        return self._handshake.group
 
     @property
     def npn_negotiated(self) -> bytes | None:

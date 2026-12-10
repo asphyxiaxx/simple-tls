@@ -714,6 +714,7 @@ class TLSHandshakeClient(TLSHandshake):
                 raise AlertDecodeError("received empty key share")
 
             self._key_exchange = ECDHKeyExchange(group)
+            self._group = group
             self._peer_key = point
         elif cipher_suite.kea == KeyExchange.DHE:
             dh_p_length = parser.read_int(2)
@@ -1215,6 +1216,7 @@ class TLSHandshakeClient(TLSHandshake):
             return Status.READ_HANDSHAKE
 
         assert self._cipher_suite is not None
+        assert self._version is not None
 
         server_hello = handshake.parse_as(ServerHello)
 
@@ -1222,6 +1224,7 @@ class TLSHandshakeClient(TLSHandshake):
             raise AlertUnexpectedMessage("trailing handshake data")
 
         cipher_suite = self._cipher_suite
+        version = self._version
 
         if server_hello.random == TLS13_HRR_SENTINEL:
             raise AlertUnexpectedMessage("received second hello retry request")
@@ -1285,7 +1288,7 @@ class TLSHandshakeClient(TLSHandshake):
             assert reused_session is not None
             assert reused_session.cipher_suite is not None
 
-            if reused_session.version != self._version:
+            if reused_session.version != version:
                 raise AlertIllegalParameter(
                     "received protocol version mismatch"
                 )
@@ -1317,6 +1320,8 @@ class TLSHandshakeClient(TLSHandshake):
 
         kex_ext = extensions.get(KeyShareServerExtension)
         if kex_ext is not None:
+            allowed_extensions.add(ExtensionType.KEY_SHARE)
+
             if (
                 self._session_reused
                 and PSKKeyExchangeMode.PSK_DHE_KE not in self._psk_kex_modes
@@ -1325,14 +1330,20 @@ class TLSHandshakeClient(TLSHandshake):
                     "received unexpected key share extension"
                 )
 
-            allowed_extensions.add(ExtensionType.KEY_SHARE)
-
             key_share = kex_ext.key_share
-            if key_share.group not in self._key_exchanges:
-                raise AlertIllegalParameter(
-                    "received unexpected key share group"
-                )
+            try:
+                group = NamedGroup(key_share.group)
+            except ValueError:
+                raise AlertIllegalParameter("received invalid group")
+            if (
+                group not in self._supported_groups
+                or version < group.minimum_version
+                or version > group.maximum_version
+                or group.id not in self._key_exchanges
+            ):
+                raise AlertIllegalParameter("received unexpected group")
 
+            self._group = group
             kex = self._key_exchanges[key_share.group]
             try:
                 shared_secret = kex.exchange(key_share.key_exchange)

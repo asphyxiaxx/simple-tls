@@ -300,6 +300,7 @@ class TLSHandshake:
         self._is_early_version: bool = False
         self._server_name: bytes | None = None
         self._cipher_suite: CipherSuite | None = None
+        self._group: NamedGroup | None = None
         self._hello_retry_request_used: bool = False
         self._extended_master_secret: bool = False
         self._encrypt_then_mac: bool = False
@@ -427,6 +428,10 @@ class TLSHandshake:
         if self._version is not None:
             return version_to_wire(self._protocol, self._version)
         return None
+
+    @property
+    def group(self) -> NamedGroup | None:
+        return self._group
 
     @property
     def npn_protocol(self) -> bytes | None:
