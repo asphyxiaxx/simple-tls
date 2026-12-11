@@ -147,6 +147,10 @@ class TLSConnection:
         )
 
     @property
+    def configuration(self) -> TLSConfiguration:
+        return self._handshake.configuration
+
+    @property
     def handshake_complete(self) -> bool:
         return self._handshake.session_established
 
