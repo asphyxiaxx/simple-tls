@@ -887,12 +887,14 @@ class TLSHandshake:
             PublicKeyAlgorithmOID.DSA,
         ):
             return True
+
         if version == TLSVersion.TLSv1_2 and public_key_oid in (
             PublicKeyAlgorithmOID.ED25519,
             PublicKeyAlgorithmOID.ED448,
             PublicKeyAlgorithmOID.RSASSA_PSS,
         ):
             return True
+
         if exception is not None:
             raise exception
         return False
@@ -907,6 +909,7 @@ class TLSHandshake:
         assert version >= TLSVersion.TLSv1_2
 
         sigschemes: tuple[SignatureScheme, ...] = ()
+
         if public_key_oid == PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
             # RFC 8446
             # RSA signatures MUST use an RSASSA-PSS algorithm, regardless
@@ -915,10 +918,13 @@ class TLSHandshake:
             sigschemes = RSA_PSS_RSAE_SIGNATURE_SCHEMES
             if version == TLSVersion.TLSv1_2:
                 sigschemes += RSA_PKCS1_SIGNATURE_SCHEMES
+
         elif public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
             sigschemes = RSA_PSS_PSS_SIGNATURE_SCHEMES
+
         elif public_key_oid == PublicKeyAlgorithmOID.DSA:
             sigschemes = DSA_SIGNATURE_SCHEMES
+
         elif public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
             if version >= TLSVersion.TLSv1_3:
                 assert isinstance(public_key, ECPublicKey)
@@ -931,10 +937,13 @@ class TLSHandshake:
                     sigschemes = (SignatureScheme.ECDSA_SECP521R1_SHA512,)
             else:
                 sigschemes = ECDSA_SIGNATURE_SCHEMES
+
         elif public_key_oid == PublicKeyAlgorithmOID.ED25519:
             sigschemes = (SignatureScheme.ED25519,)
+
         elif public_key_oid == PublicKeyAlgorithmOID.ED448:
             sigschemes = (SignatureScheme.ED448,)
+
         return [s for s in supported_sigschemes if s in sigschemes]
 
     @classmethod

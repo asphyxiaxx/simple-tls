@@ -210,7 +210,7 @@ class TLSSession:
         writer.write_int(self.protocol.value, 1)
         writer.write_int(int(self.is_server), 1)
         writer.write_int(self.version, 2)
-        writer.write_int(self.cipher_suite.id, 2)
+        writer.write_int(self.cipher_suite, 2)
         writer.write_prefixed_bytes(self.secret, 2)
         writer.write_prefixed_bytes(self.session_id, 2)
         writer.write_prefixed_bytes(self.ticket, 2)

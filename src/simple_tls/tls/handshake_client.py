@@ -342,7 +342,7 @@ class TLSHandshakeClient(TLSHandshake):
             for group in self._supported_groups[:2]:
                 kex = get_key_exchange(group)
                 if kex is not None:
-                    self._key_exchanges[group.id] = kex
+                    self._key_exchanges[group] = kex
 
             # ECH
             if configuration.ech_config_list is not None:
@@ -974,7 +974,7 @@ class TLSHandshakeClient(TLSHandshake):
             cert_verify: CertificateVerifyTLS12 | CertificateVerify
             if self._version == TLSVersion.TLSv1_2:
                 assert sigscheme is not None
-                cert_verify = CertificateVerifyTLS12(signature, sigscheme.id)
+                cert_verify = CertificateVerifyTLS12(signature, sigscheme)
             else:
                 cert_verify = CertificateVerify(signature)
 
@@ -1169,7 +1169,7 @@ class TLSHandshakeClient(TLSHandshake):
                 group not in self._supported_groups
                 or version < group.minimum_version
                 or version > group.maximum_version
-                or group.id in self._key_exchanges
+                or group in self._key_exchanges
             ):
                 raise AlertIllegalParameter("received unexpected group")
 
@@ -1339,7 +1339,7 @@ class TLSHandshakeClient(TLSHandshake):
                 group not in self._supported_groups
                 or version < group.minimum_version
                 or version > group.maximum_version
-                or group.id not in self._key_exchanges
+                or group not in self._key_exchanges
             ):
                 raise AlertIllegalParameter("received unexpected group")
 
@@ -2049,21 +2049,19 @@ class TLSHandshakeClient(TLSHandshake):
 
         # Signature Algorithms
         if self._maximum_version >= TLSVersion.TLSv1_2:
-            signature_algorithms = [s.id for s in self._signature_schemes]
+            sigalgs: list[int] = list(self._signature_schemes)
             if self._enable_grease:
-                signature_algorithms.insert(0, self._get_grease(5))
-            extensions.append(
-                SignatureAlgorithmsExtension(signature_algorithms)
-            )
+                sigalgs.insert(0, self._get_grease(5))
+            extensions.append(SignatureAlgorithmsExtension(sigalgs))
 
         # Supported Groups
         if self._maximum_version >= TLSVersion.TLSv1_3 or any(
             c.kea == KeyExchange.ECDHE for c in self._cipher_suites
         ):
-            supported_groups = [g.id for g in self._supported_groups]
+            groups: list[int] = list(self._supported_groups)
             if self._enable_grease:
-                supported_groups.insert(0, self._get_grease(3))
-            extensions.append(SupportedGroupsClientExtension(supported_groups))
+                groups.insert(0, self._get_grease(3))
+            extensions.append(SupportedGroupsClientExtension(groups))
 
         if (
             self._minimum_version <= TLSVersion.TLSv1_2
@@ -2188,10 +2186,9 @@ class TLSHandshakeClient(TLSHandshake):
         return self._greases[index]
 
     def _get_cipher_suites(self) -> list[int]:
-        cipher_suites = []
+        cipher_suites: list[int] = list(self._cipher_suites)
         if self._enable_grease:
-            cipher_suites.append(self._get_grease(0))
-        cipher_suites.extend(c.id for c in self._cipher_suites)
+            cipher_suites.insert(0, self._get_grease(0))
         return cipher_suites
 
     def _check_ech_confirmation(
@@ -2441,7 +2438,7 @@ class TLSHandshakeClient(TLSHandshake):
             )
             signature = credential.private_key.sign(data, sigscheme)
 
-            cert_verify = CertificateVerifyTLS12(signature, sigscheme.id)
+            cert_verify = CertificateVerifyTLS12(signature, sigscheme)
             self.message_cb(Direction.WRITE, cert_verify)
             self._add_message(cert_verify)
 

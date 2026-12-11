@@ -540,7 +540,7 @@ class TLSHandshakeServer(TLSHandshake):
                 cipher_suite.minimum_version
                 <= version
                 <= cipher_suite.maximum_version
-                and cipher_suite.id in peer_cipher_suites
+                and cipher_suite in peer_cipher_suites
                 and cipher_suite.kea in supported_kea
                 and cipher_suite.auth == auth
             ):
@@ -648,7 +648,7 @@ class TLSHandshakeServer(TLSHandshake):
             version=self._server_version,
             random=self._server_random,
             session_id=self._session_id,
-            cipher_suite=self._cipher_suite.id,
+            cipher_suite=self._cipher_suite,
             compression_method=Compression.NULL,
             extensions=self._get_extensions(),
         )
@@ -694,7 +694,7 @@ class TLSHandshakeServer(TLSHandshake):
             self._key_exchange = ECDHKeyExchange(self._group)
             key_share = self._key_exchange.generate_share()
             writer.write_int(ECCurveType.NAMED_CURVE, 1)
-            writer.write_int(self._group.id, 2)
+            writer.write_int(self._group, 2)
             writer.write_prefixed_bytes(key_share, 1)
         elif cipher_suite.kea == KeyExchange.DHE:
             assert self._dh_parameters is not None
@@ -715,7 +715,7 @@ class TLSHandshakeServer(TLSHandshake):
 
             if version == TLSVersion.TLSv1_2:
                 assert self._signing_signature_scheme is not None
-                writer.write_int(self._signing_signature_scheme.id, 2)
+                writer.write_int(self._signing_signature_scheme, 2)
             writer.write_prefixed_bytes(signature, 2)
 
         ske = ServerKeyExchange(writer.tobytes())
@@ -757,7 +757,7 @@ class TLSHandshakeServer(TLSHandshake):
                 cert_request = CertificateRequestTLS12(
                     certificate_types=cert_types,
                     certificate_authorities=cert_authorities,
-                    signature_algorithms=[s.id for s in sigschemes],
+                    signature_algorithms=sigschemes,
                 )
             else:
                 cert_types = [
@@ -1032,7 +1032,7 @@ class TLSHandshakeServer(TLSHandshake):
                 cipher_suite.minimum_version
                 <= version
                 <= cipher_suite.maximum_version
-                and cipher_suite.id in peer_cipher_suites
+                and cipher_suite in peer_cipher_suites
             ):
                 self._cipher_suite = cipher_suite
                 break
@@ -1171,9 +1171,9 @@ class TLSHandshakeServer(TLSHandshake):
                     or version > group.maximum_version
                 ):
                     continue
-                if group.id in shared_key_shares:
+                if group in shared_key_shares:
                     self._group = group
-                    self._peer_key = shared_key_shares[group.id]
+                    self._peer_key = shared_key_shares[group]
                     break
                 if group in self._peer_supported_groups:
                     self._group_hrr = group
@@ -1274,7 +1274,7 @@ class TLSHandshakeServer(TLSHandshake):
 
         # Key share group
         if self._group_hrr is not None:
-            extensions.append(KeyShareHRRExtension(self._group_hrr.id))
+            extensions.append(KeyShareHRRExtension(self._group_hrr))
 
         if not extensions:
             raise AlertInternalError(
@@ -1285,7 +1285,7 @@ class TLSHandshakeServer(TLSHandshake):
             version=self._server_version,
             random=TLS13_HRR_SENTINEL,
             session_id=self._session_id,
-            cipher_suite=self._cipher_suite.id,
+            cipher_suite=self._cipher_suite,
             compression_method=Compression.NULL,
             extensions=extensions,
         )
@@ -1480,7 +1480,7 @@ class TLSHandshakeServer(TLSHandshake):
                     "failed to generate key share and exchange key"
                 ) from exc
 
-            key_share_entry = KeyShareEntry(self._group.id, key_share)
+            key_share_entry = KeyShareEntry(self._group, key_share)
             extensions.append(KeyShareServerExtension(key_share_entry))
         else:
             shared_secret = None
@@ -1489,7 +1489,7 @@ class TLSHandshakeServer(TLSHandshake):
             version=self._server_version,
             random=self._server_random,
             session_id=self._session_id,
-            cipher_suite=self._cipher_suite.id,
+            cipher_suite=self._cipher_suite,
             compression_method=Compression.NULL,
             extensions=extensions,
         )
@@ -1544,16 +1544,13 @@ class TLSHandshakeServer(TLSHandshake):
             extensions = Extensions()
 
             # Signature Algorithms
-            sigalgs = [s.id for s in self._signature_schemes]
+            sigalgs = self._signature_schemes
             extensions.append(SignatureAlgorithmsExtension(sigalgs))
 
             # Certificate compression algorithm
             if self._certificate_compressions:
-                extensions.append(
-                    CompressedCertificateExtension(
-                        self._certificate_compressions
-                    )
-                )
+                certalgs = self._certificate_compressions
+                extensions.append(CompressedCertificateExtension(certalgs))
 
             cert_request = CertificateRequestTLS13(context, extensions)
             self.message_cb(Direction.WRITE, cert_request)
@@ -1572,14 +1569,13 @@ class TLSHandshakeServer(TLSHandshake):
         self._add_message(certificate)
 
         private_key = self._credential.private_key
+        sigscheme = self._signing_signature_scheme
         data = self._key_schedule.certificate_verify_data(
             TLS13_SERVER_CONTEXT_STRING, self._transcript
         )
-        signature = private_key.sign(data, self._signing_signature_scheme)
+        signature = private_key.sign(data, sigscheme)
 
-        cert_verify = CertificateVerifyTLS12(
-            signature, self._signing_signature_scheme.id
-        )
+        cert_verify = CertificateVerifyTLS12(signature, sigscheme)
         self.message_cb(Direction.WRITE, cert_verify)
         self._add_message(cert_verify)
 

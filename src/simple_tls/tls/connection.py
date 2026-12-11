@@ -395,15 +395,9 @@ class TLSConnection:
 
         self._handshake.send_key_update(message_type)
 
-    def get_peer_ciphers(self) -> list[CipherSuite] | None:
+    def get_peer_cipher_suites(self) -> list[int] | None:
         if self._handshake.peer_cipher_suites is not None:
-            out: list[CipherSuite] = []
-            for cipher_suite in self._handshake.peer_cipher_suites:
-                try:
-                    out.append(CipherSuite(cipher_suite))
-                except ValueError:
-                    continue
-            return out
+            return list(self._handshake.peer_cipher_suites)
         return None
 
     def get_peer_application_settings(self) -> bytes | None:

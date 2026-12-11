@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import enum
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 TLS11_DOWNGRADE_SENTINEL = b"DOWNGRD\x00"
 TLS12_DOWNGRADE_SENTINEL = b"DOWNGRD\x01"
@@ -48,6 +48,10 @@ GREASES = (
     0xEAEA,
     0xFAFA,
 )
+
+
+def _sigscheme(hash_algorithm: int, signature_algorithm: int) -> int:
+    return (hash_algorithm << 8) | signature_algorithm
 
 
 class Symmetric(enum.IntEnum):
@@ -85,17 +89,17 @@ class Authentication(enum.IntEnum):
 # TLS constants
 
 
-class TLSEnum(enum.Enum):
+class TLSEnum(enum.IntEnum):
     """
     Base class
     """
 
 
-class Compression(int, TLSEnum):
+class Compression(TLSEnum):
     NULL = 0
 
 
-class TLSVersion(int, TLSEnum):
+class TLSVersion(TLSEnum):
     TLSv1 = 769
     TLSv1_1 = 770
     TLSv1_2 = 771
@@ -105,7 +109,7 @@ class TLSVersion(int, TLSEnum):
     DTLSv1_3 = 0xFE37
 
 
-class ContentType(int, TLSEnum):
+class ContentType(TLSEnum):
     CHANGE_CIPHER_SPEC = 0x14
     ALERT = 0x15
     HANDSHAKE = 0x16
@@ -116,7 +120,7 @@ class ContentType(int, TLSEnum):
     INNER_CONTENT_TYPE = 0x101
 
 
-class HandshakeType(int, TLSEnum):
+class HandshakeType(TLSEnum):
     HELLO_REQUEST = 0
     CLIENT_HELLO = 1
     SERVER_HELLO = 2
@@ -139,7 +143,7 @@ class HandshakeType(int, TLSEnum):
     CHANGE_CIPHER_SPEC = 0x0101
 
 
-class ExtensionType(int, TLSEnum):
+class ExtensionType(TLSEnum):
     SERVER_NAME = 0
     STATUS_REQUEST = 5
     SUPPORTED_GROUPS = 10
@@ -170,12 +174,12 @@ class ExtensionType(int, TLSEnum):
     RENEGOTIATION_INFO = 0xFF01
 
 
-class AlertLevel(int, TLSEnum):
+class AlertLevel(TLSEnum):
     WARNING = 1
     FATAL = 2
 
 
-class AlertDescription(int, TLSEnum):
+class AlertDescription(TLSEnum):
     ACCESS_DENIED = 49
     BAD_CERTIFICATE = 42
     BAD_CERTIFICATE_HASH_VALUE = 114
@@ -212,7 +216,7 @@ class AlertDescription(int, TLSEnum):
     USER_CANCELLED = 90
 
 
-class ClientCertificateType(int, TLSEnum):
+class ClientCertificateType(TLSEnum):
     RSA_SIGN = 1
     DSS_SIGN = 2
     RSA_FIXED_DH = 3
@@ -224,11 +228,11 @@ class ClientCertificateType(int, TLSEnum):
     ECDSA_FIXED_ECDH = 66
 
 
-class CertificateStatusType(int, TLSEnum):
+class CertificateStatusType(TLSEnum):
     OCSP = 1
 
 
-class CertificateCompression(int, TLSEnum):
+class CertificateCompression(TLSEnum):
     """
     See RFC 8879.
     """
@@ -238,7 +242,7 @@ class CertificateCompression(int, TLSEnum):
     ZSTD = 3
 
 
-class ECCurveType(int, TLSEnum):
+class ECCurveType(TLSEnum):
     """
     See RFC4492.
     """
@@ -248,7 +252,7 @@ class ECCurveType(int, TLSEnum):
     NAMED_CURVE = 3
 
 
-class ECPointFormat(int, TLSEnum):
+class ECPointFormat(TLSEnum):
     """
     See RFC4492.
     """
@@ -258,11 +262,11 @@ class ECPointFormat(int, TLSEnum):
     ASN1X962_COMPRESSED_CHAR2 = 2
 
 
-class NameType(int, TLSEnum):
+class NameType(TLSEnum):
     HOSTNAME = 0
 
 
-class HashAlgorithm(int, TLSEnum):
+class HashAlgorithm(TLSEnum):
     NONE = 0
     MD5 = 1
     SHA1 = 2
@@ -275,7 +279,7 @@ class HashAlgorithm(int, TLSEnum):
     INTRINSIC = 8
 
 
-class SignatureAlgorithm(int, TLSEnum):
+class SignatureAlgorithm(TLSEnum):
     ANONYMOUS = 0
     RSA = 1
     DSA = 2
@@ -294,7 +298,7 @@ class SignatureAlgorithm(int, TLSEnum):
     RSA_PSS_PSS_SHA512 = 11
 
 
-class PSKKeyExchangeMode(int, TLSEnum):
+class PSKKeyExchangeMode(TLSEnum):
     """
     See RFC 8446.
     """
@@ -303,7 +307,7 @@ class PSKKeyExchangeMode(int, TLSEnum):
     PSK_DHE_KE = 1
 
 
-class KeyUpdateMessageType(int, TLSEnum):
+class KeyUpdateMessageType(TLSEnum):
     """
     See RFC 8446.
     """
@@ -312,439 +316,264 @@ class KeyUpdateMessageType(int, TLSEnum):
     UPDATE_REQUESTED = 1
 
 
-class HpkeKdfId(int, TLSEnum):
+class HpkeKdfId(TLSEnum):
     HKDF_SHA256 = 0x0001
     HKDF_SHA384 = 0x0002
     HKDF_SHA512 = 0x0003
 
 
-class HpkeAeadId(int, TLSEnum):
+class HpkeAeadId(TLSEnum):
     AES_128_GCM = 0x0001
     AES_256_GCM = 0x0002
     CHACHA20_POLY1305 = 0x0003
 
 
-class HpkeKemId(int, TLSEnum):
+class HpkeKemId(TLSEnum):
     DHKEM_P256_HKDF_SHA256 = 0x0010
     DHKEM_P384_HKDF_SHA384 = 0x0011
     DHKEM_P512_HKDF_SHA512 = 0x0012
     DHKEM_X25519_HKDF_SHA256 = 0x0020
 
 
-class ECHClientHelloType(int, TLSEnum):
+class ECHClientHelloType(TLSEnum):
     OUTER = 0
     INNER = 1
 
 
-@dataclass(frozen=True)
-class _SigScheme:
-    hash_algorithm: int
-    signature_algorithm: int
-    minimum_version: int
-    maximum_version: int
-    digest: HashAlgorithm
-    id: int = field(init=False)
-
-    def __post_init__(self) -> None:
-        id = (self.hash_algorithm << 8) | self.signature_algorithm
-        object.__setattr__(self, "id", id)
-
-    def __hash__(self) -> int:
-        return hash(self.id)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, _SigScheme):
-            return self.id == other.id
-        return self.id == other
-
-
 class SignatureScheme(TLSEnum):
-    RSA_MD5 = _SigScheme(
-        hash_algorithm=HashAlgorithm.MD5,
-        signature_algorithm=SignatureAlgorithm.RSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.MD5,
-    )
+    # ruff: disable[E501]
+    # fmt: off
 
-    RSA_PKCS1_SHA1 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA1,
-        signature_algorithm=SignatureAlgorithm.RSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA1,
-    )
+    # RSA legacy
+    RSA_MD5 = _sigscheme(HashAlgorithm.MD5, SignatureAlgorithm.RSA)
 
-    RSA_PKCS1_SHA224 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA224,
-        signature_algorithm=SignatureAlgorithm.RSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA224,
-    )
+    # RSA-PKCS1
+    RSA_PKCS1_SHA1 = _sigscheme(HashAlgorithm.SHA1, SignatureAlgorithm.RSA)
+    RSA_PKCS1_SHA224 = _sigscheme(HashAlgorithm.SHA224, SignatureAlgorithm.RSA)
+    RSA_PKCS1_SHA256 = _sigscheme(HashAlgorithm.SHA256, SignatureAlgorithm.RSA)
+    RSA_PKCS1_SHA384 = _sigscheme(HashAlgorithm.SHA384, SignatureAlgorithm.RSA)
+    RSA_PKCS1_SHA512 = _sigscheme(HashAlgorithm.SHA512, SignatureAlgorithm.RSA)
 
-    RSA_PKCS1_SHA256 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA256,
-        signature_algorithm=SignatureAlgorithm.RSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA256,
-    )
+    # RSA-PSS-RSAE
+    RSA_PSS_RSAE_SHA256 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_RSAE_SHA256)
+    RSA_PSS_RSAE_SHA384 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_RSAE_SHA384)
+    RSA_PSS_RSAE_SHA512 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_RSAE_SHA512)
+    RSA_PSS_PSS_SHA256 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_PSS_SHA256)
 
-    RSA_PKCS1_SHA384 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA384,
-        signature_algorithm=SignatureAlgorithm.RSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA384,
-    )
+    # RSA-PSS-PSS
+    RSA_PSS_PSS_SHA384 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_PSS_SHA384)
+    RSA_PSS_PSS_SHA512 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.RSA_PSS_PSS_SHA512)
 
-    RSA_PKCS1_SHA512 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA512,
-        signature_algorithm=SignatureAlgorithm.RSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA512,
-    )
+    # DSA
+    DSA_SHA1 = _sigscheme(HashAlgorithm.SHA1, SignatureAlgorithm.DSA)
+    DSA_SHA224 = _sigscheme(HashAlgorithm.SHA224, SignatureAlgorithm.DSA)
+    DSA_SHA256 = _sigscheme(HashAlgorithm.SHA256, SignatureAlgorithm.DSA)
+    DSA_SHA384 = _sigscheme(HashAlgorithm.SHA384, SignatureAlgorithm.DSA)
+    DSA_SHA512 = _sigscheme(HashAlgorithm.SHA512, SignatureAlgorithm.DSA)
 
-    RSA_PSS_RSAE_SHA256 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA256,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA256,
-    )
+    # ECDSA
+    ECDSA_SHA1 = _sigscheme(HashAlgorithm.SHA1, SignatureAlgorithm.ECDSA)
+    ECDSA_SHA224 = _sigscheme(HashAlgorithm.SHA224, SignatureAlgorithm.ECDSA)
+    ECDSA_SECP256R1_SHA256 = _sigscheme(HashAlgorithm.SHA256, SignatureAlgorithm.ECDSA)
+    ECDSA_SECP384R1_SHA384 = _sigscheme(HashAlgorithm.SHA384, SignatureAlgorithm.ECDSA)
+    ECDSA_SECP521R1_SHA512 = _sigscheme(HashAlgorithm.SHA512, SignatureAlgorithm.ECDSA)
 
-    RSA_PSS_RSAE_SHA384 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA384,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA384,
-    )
+    # EDDSA
+    ED25519 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.ED25519)
+    ED448 = _sigscheme(HashAlgorithm.INTRINSIC, SignatureAlgorithm.ED448)
 
-    RSA_PSS_RSAE_SHA512 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.RSA_PSS_RSAE_SHA512,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA512,
-    )
-
-    RSA_PSS_PSS_SHA256 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA256,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA256,
-    )
-
-    RSA_PSS_PSS_SHA384 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA384,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA384,
-    )
-
-    RSA_PSS_PSS_SHA512 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.RSA_PSS_PSS_SHA512,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA512,
-    )
-
-    DSA_SHA1 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA1,
-        signature_algorithm=SignatureAlgorithm.DSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA1,
-    )
-
-    DSA_SHA224 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA224,
-        signature_algorithm=SignatureAlgorithm.DSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA224,
-    )
-
-    DSA_SHA256 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA256,
-        signature_algorithm=SignatureAlgorithm.DSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA256,
-    )
-
-    DSA_SHA384 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA384,
-        signature_algorithm=SignatureAlgorithm.DSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA384,
-    )
-
-    DSA_SHA512 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA512,
-        signature_algorithm=SignatureAlgorithm.DSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA512,
-    )
-
-    ECDSA_SHA1 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA1,
-        signature_algorithm=SignatureAlgorithm.ECDSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA1,
-    )
-
-    ECDSA_SHA224 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA224,
-        signature_algorithm=SignatureAlgorithm.ECDSA,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        digest=HashAlgorithm.SHA224,
-    )
-
-    ECDSA_SECP256R1_SHA256 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA256,
-        signature_algorithm=SignatureAlgorithm.ECDSA,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA256,
-    )
-
-    ECDSA_SECP384R1_SHA384 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA384,
-        signature_algorithm=SignatureAlgorithm.ECDSA,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA384,
-    )
-
-    ECDSA_SECP521R1_SHA512 = _SigScheme(
-        hash_algorithm=HashAlgorithm.SHA512,
-        signature_algorithm=SignatureAlgorithm.ECDSA,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.SHA512,
-    )
-
-    ED25519 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.ED25519,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.NONE,
-    )
-
-    ED448 = _SigScheme(
-        hash_algorithm=HashAlgorithm.INTRINSIC,
-        signature_algorithm=SignatureAlgorithm.ED448,
-        minimum_version=TLSVersion.TLSv1_2,
-        maximum_version=TLSVersion.TLSv1_3,
-        digest=HashAlgorithm.NONE,
-    )
+    # fmt: on
+    # ruff: enable[E501]
 
     @property
-    def id(self) -> int:
-        return self.value.id
+    def meta(self) -> _SigScheme:
+        return _SIG_SCHEMES[self]
 
     @property
     def minimum_version(self) -> int:
-        return self.value.minimum_version
+        return self.meta.minimum_version
 
     @property
     def maximum_version(self) -> int:
-        return self.value.maximum_version
-
-    @property
-    def signature_algorithm(self) -> int:
-        return self.value.signature_algorithm
-
-    @property
-    def hash_algorithm(self) -> int:
-        return self.value.hash_algorithm
+        return self.meta.maximum_version
 
     @property
     def digest(self) -> HashAlgorithm:
-        return self.value.digest
-
-    def __hash__(self) -> int:
-        return hash(self.id)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, SignatureScheme):
-            return self.id == other.id
-        return self.id == other
-
-    def __repr__(self) -> str:
-        return f"<SignatureScheme.{self.name}: {self.id}>"
-
-
-@dataclass(frozen=True)
-class _Group:
-    id: int
-    minimum_version: int
-    maximum_version: int
-    kea: KeyExchange
-
-    def __hash__(self) -> int:
-        return hash(self.id)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, _Group):
-            return self.id == other.id
-        return self.id == other
+        return self.meta.digest
 
 
 class NamedGroup(TLSEnum):
     # RFC 4492 / RFC 8422 NIST curves
-    SECP192R1 = _Group(
-        id=19,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        kea=KeyExchange.ECDHE,
-    )
-
-    SECP224R1 = _Group(
-        id=21,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_2,
-        kea=KeyExchange.ECDHE,
-    )
-
-    SECP256R1 = _Group(
-        id=23,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE,
-    )
-
-    SECP384R1 = _Group(
-        id=24,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE,
-    )
-
-    SECP521R1 = _Group(
-        id=25,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE,
-    )
+    SECP192R1 = 19
+    SECP224R1 = 21
+    SECP256R1 = 23
+    SECP384R1 = 24
+    SECP521R1 = 25
 
     # RFC 8422 classical X25519 / X448
-    X25519 = _Group(
-        id=29,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE,
-    )
-
-    X448 = _Group(
-        id=30,
-        minimum_version=TLSVersion.TLSv1,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE,
-    )
+    X25519 = 29
+    X448 = 30
 
     # RFC 7919 FFDHE groups
-    FFDHE2048 = _Group(
-        id=256,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.DHE,
-    )
-
-    FFDHE3072 = _Group(
-        id=257,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.DHE,
-    )
-
-    FFDHE4096 = _Group(
-        id=258,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.DHE,
-    )
-
-    FFDHE6144 = _Group(
-        id=259,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.DHE,
-    )
-
-    FFDHE8192 = _Group(
-        id=260,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.DHE,
-    )
+    FFDHE2048 = 256
+    FFDHE3072 = 257
+    FFDHE4096 = 258
+    FFDHE6144 = 259
+    FFDHE8192 = 260
 
     # Post-quantum / hybrid KEM groups
-    SECP256R1MLKEM768 = _Group(
-        id=0x11EB,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE_MLKEM,
-    )
-
-    X25519MLKEM768 = _Group(
-        id=0x11EC,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE_MLKEM,
-    )
-
-    SECP384R1MLKEM1024 = _Group(
-        id=0x11ED,
-        minimum_version=TLSVersion.TLSv1_3,
-        maximum_version=TLSVersion.TLSv1_3,
-        kea=KeyExchange.ECDHE_MLKEM,
-    )
+    SECP256R1MLKEM768 = 0x11EB
+    X25519MLKEM768 = 0x11EC
+    SECP384R1MLKEM1024 = 0x11ED
 
     @property
-    def id(self) -> int:
-        return self.value.id
+    def meta(self) -> _Group:
+        return _GROUPS[self]
 
     @property
     def minimum_version(self) -> int:
-        return self.value.minimum_version
+        return self.meta.minimum_version
 
     @property
     def maximum_version(self) -> int:
-        return self.value.maximum_version
+        return self.meta.maximum_version
 
     @property
     def kea(self) -> KeyExchange:
-        return self.value.kea
+        return self.meta.kea
 
-    def __hash__(self) -> int:
-        return hash(self.id)
 
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, NamedGroup):
-            return self.id == other.id
-        return self.id == other
+class CipherSuite(TLSEnum):
+    # RSA
+    TLS_RSA_WITH_NULL_MD5 = 0x0001
+    TLS_RSA_WITH_NULL_SHA = 0x0002
+    TLS_RSA_WITH_NULL_SHA256 = 0x003B
+    TLS_RSA_WITH_RC4_128_MD5 = 0x0004
+    TLS_RSA_WITH_RC4_128_SHA = 0x0005
+    TLS_RSA_WITH_3DES_EDE_CBC_SHA = 0x000A
+    TLS_RSA_WITH_AES_128_CBC_SHA = 0x002F
+    TLS_RSA_WITH_AES_256_CBC_SHA = 0x0035
+    TLS_RSA_WITH_AES_128_CBC_SHA256 = 0x003C
+    TLS_RSA_WITH_AES_256_CBC_SHA256 = 0x003D
+    TLS_RSA_WITH_AES_128_CCM = 0xC09C
+    TLS_RSA_WITH_AES_256_CCM = 0xC09D
+    TLS_RSA_WITH_AES_128_CCM_8 = 0xC0A0
+    TLS_RSA_WITH_AES_256_CCM_8 = 0xC0A1
+    TLS_RSA_WITH_AES_128_GCM_SHA256 = 0x009C
+    TLS_RSA_WITH_AES_256_GCM_SHA384 = 0x009D
 
-    def __repr__(self) -> str:
-        return f"<NamedGroup.{self.name}: {self.id}>"
+    # DHE-DSS
+    TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA = 0x0013
+    TLS_DHE_DSS_WITH_AES_128_CBC_SHA = 0x0032
+    TLS_DHE_DSS_WITH_AES_256_CBC_SHA = 0x0038
+    TLS_DHE_DSS_WITH_AES_128_CBC_SHA256 = 0x0040
+    TLS_DHE_DSS_WITH_AES_256_CBC_SHA256 = 0x006A
+    TLS_DHE_DSS_WITH_AES_128_GCM_SHA256 = 0x00A2
+    TLS_DHE_DSS_WITH_AES_256_GCM_SHA384 = 0x00A3
+
+    # DHE-RSA
+    TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA = 0x0016
+    TLS_DHE_RSA_WITH_AES_128_CBC_SHA = 0x0033
+    TLS_DHE_RSA_WITH_AES_256_CBC_SHA = 0x0039
+    TLS_DHE_RSA_WITH_AES_128_CBC_SHA256 = 0x0067
+    TLS_DHE_RSA_WITH_AES_256_CBC_SHA256 = 0x006B
+    TLS_DHE_RSA_WITH_AES_128_CCM = 0xC09E
+    TLS_DHE_RSA_WITH_AES_256_CCM = 0xC09F
+    TLS_DHE_RSA_WITH_AES_128_CCM_8 = 0xC0A2
+    TLS_DHE_RSA_WITH_AES_256_CCM_8 = 0xC0A3
+    TLS_DHE_RSA_WITH_AES_128_GCM_SHA256 = 0x009E
+    TLS_DHE_RSA_WITH_AES_256_GCM_SHA384 = 0x009F
+    TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256 = 0xCCAA
+
+    # ECDHE-RSA
+    TLS_ECDHE_RSA_WITH_NULL_SHA = 0xC010
+    TLS_ECDHE_RSA_WITH_RC4_128_SHA = 0xC011
+    TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA = 0xC012
+    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA = 0xC013
+    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA = 0xC014
+    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256 = 0xC027
+    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384 = 0xC028
+    TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 = 0xC02F
+    TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 = 0xC030
+    TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 = 0xCCA8
+
+    # ECDHE-ECDSA
+    TLS_ECDHE_ECDSA_WITH_NULL_SHA = 0xC006
+    TLS_ECDHE_ECDSA_WITH_RC4_128_SHA = 0xC007
+    TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA = 0xC008
+    TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA = 0xC009
+    TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA = 0xC00A
+    TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 = 0xC023
+    TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384 = 0xC024
+    TLS_ECDHE_ECDSA_WITH_AES_128_CCM = 0xC0AC
+    TLS_ECDHE_ECDSA_WITH_AES_256_CCM = 0xC0AD
+    TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8 = 0xC0AE
+    TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8 = 0xC0AF
+    TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 = 0xC02B
+    TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 = 0xC02C
+    TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 = 0xCCA9
+
+    # TLSv1.3 AEAD
+    TLS_AES_128_GCM_SHA256 = 0x1301
+    TLS_AES_256_GCM_SHA384 = 0x1302
+    TLS_CHACHA20_POLY1305_SHA256 = 0x1303
+    TLS_AES_128_CCM_SHA256 = 0x1304
+    TLS_AES_128_CCM_8_SHA256 = 0x1305
+
+    # SCSV
+    TLS_FALLBACK_SCSV = 0x5600
+    TLS_EMPTY_RENEGOTIATION_INFO_SCSV = 0x00FF
+
+    @property
+    def meta(self) -> _Cipher:
+        return _CIPHERS[self]
+
+    @property
+    def aead(self) -> bool:
+        return self.meta.aead
+
+    @property
+    def minimum_version(self) -> int:
+        return self.meta.minimum_version
+
+    @property
+    def maximum_version(self) -> int:
+        return self.meta.maximum_version
+
+    @property
+    def symmetric(self) -> Symmetric:
+        return self.meta.symmetric
+
+    @property
+    def digest(self) -> HashAlgorithm | None:
+        return self.meta.digest
+
+    @property
+    def prf_hash(self) -> HashAlgorithm:
+        return self.meta.prf_hash
+
+    @property
+    def kea(self) -> KeyExchange:
+        return self.meta.kea
+
+    @property
+    def auth(self) -> Authentication:
+        return self.meta.auth
+
+    @property
+    def strength_bits(self) -> int:
+        return self.meta.strength_bits
+
+    @property
+    def alg_bits(self) -> int:
+        return self.meta.alg_bits
+
+
+# internals
 
 
 @dataclass(frozen=True)
 class _Cipher:
-    id: int
-    name: str
     minimum_version: int
     maximum_version: int
     strength_bits: int
@@ -756,70 +585,9 @@ class _Cipher:
     kea: KeyExchange
     auth: Authentication
 
-    def __hash__(self) -> int:
-        return hash(self.id)
 
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, _Cipher):
-            return self.id == other.id
-        return self.id == other
-
-
-class CipherSuite(TLSEnum):
-    @property
-    def id(self) -> int:
-        return self.value.id
-
-    @property
-    def aead(self) -> bool:
-        return self.value.aead
-
-    @property
-    def minimum_version(self) -> int:
-        return self.value.minimum_version
-
-    @property
-    def maximum_version(self) -> int:
-        return self.value.maximum_version
-
-    @property
-    def symmetric(self) -> Symmetric:
-        return self.value.symmetric
-
-    @property
-    def digest(self) -> HashAlgorithm | None:
-        return self.value.digest
-
-    @property
-    def prf_hash(self) -> HashAlgorithm:
-        return self.value.prf_hash
-
-    @property
-    def kea(self) -> KeyExchange:
-        return self.value.kea
-
-    @property
-    def auth(self) -> Authentication:
-        return self.value.auth
-
-    @property
-    def name(self) -> str:
-        return self.value.name
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, CipherSuite):
-            return self.id == other.id
-        return self.id == other
-
-    def __hash__(self) -> int:
-        return hash(self.id)
-
-    def __repr__(self) -> str:
-        return f"CipherSuite.{self.name}: {self.id}"
-
-    TLS_RSA_WITH_NULL_MD5 = _Cipher(
-        id=0x0001,
-        name="TLS_RSA_WITH_NULL_MD5",
+_CIPHERS: dict[CipherSuite, _Cipher] = {
+    CipherSuite.TLS_RSA_WITH_NULL_MD5: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=0,
@@ -830,11 +598,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_NULL_SHA = _Cipher(
-        id=0x0002,
-        name="TLS_RSA_WITH_NULL_SHA",
+    ),
+    CipherSuite.TLS_RSA_WITH_NULL_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=0,
@@ -845,11 +610,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_NULL_SHA256 = _Cipher(
-        id=0x003B,
-        name="TLS_RSA_WITH_NULL_SHA256",
+    ),
+    CipherSuite.TLS_RSA_WITH_NULL_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=0,
@@ -860,11 +622,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_RC4_128_MD5 = _Cipher(
-        id=0x0004,
-        name="TLS_RSA_WITH_RC4_128_MD5",
+    ),
+    CipherSuite.TLS_RSA_WITH_RC4_128_MD5: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -875,11 +634,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_RC4_128_SHA = _Cipher(
-        id=0x0005,
-        name="TLS_RSA_WITH_RC4_128_SHA",
+    ),
+    CipherSuite.TLS_RSA_WITH_RC4_128_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -890,11 +646,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_3DES_EDE_CBC_SHA = _Cipher(
-        id=0x000A,
-        name="TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+    ),
+    CipherSuite.TLS_RSA_WITH_3DES_EDE_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=112,
@@ -905,11 +658,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_128_CBC_SHA = _Cipher(
-        id=0x002F,
-        name="TLS_RSA_WITH_AES_128_CBC_SHA",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -920,11 +670,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_256_CBC_SHA = _Cipher(
-        id=0x0035,
-        name="TLS_RSA_WITH_AES_256_CBC_SHA",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -935,11 +682,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_128_CBC_SHA256 = _Cipher(
-        id=0x003C,
-        name="TLS_RSA_WITH_AES_128_CBC_SHA256",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -950,11 +694,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_256_CBC_SHA256 = _Cipher(
-        id=0x003D,
-        name="TLS_RSA_WITH_AES_256_CBC_SHA256",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -965,11 +706,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_128_CCM = _Cipher(
-        id=0xC09C,
-        name="TLS_RSA_WITH_AES_128_CCM",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_128_CCM: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -980,11 +718,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_256_CCM = _Cipher(
-        id=0xC09D,
-        name="TLS_RSA_WITH_AES_256_CCM",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_256_CCM: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -995,11 +730,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_128_CCM_8 = _Cipher(
-        id=0xC0A0,
-        name="TLS_RSA_WITH_AES_128_CCM_8",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_128_CCM_8: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1010,11 +742,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_256_CCM_8 = _Cipher(
-        id=0xC0A1,
-        name="TLS_RSA_WITH_AES_256_CCM_8",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_256_CCM_8: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1025,11 +754,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_128_GCM_SHA256 = _Cipher(
-        id=0x009C,
-        name="TLS_RSA_WITH_AES_128_GCM_SHA256",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1040,11 +766,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_RSA_WITH_AES_256_GCM_SHA384 = _Cipher(
-        id=0x009D,
-        name="TLS_RSA_WITH_AES_256_GCM_SHA384",
+    ),
+    CipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1055,11 +778,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.RSA,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA = _Cipher(
-        id=0x0013,
-        name="TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=112,
@@ -1070,11 +790,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_DSS_WITH_AES_128_CBC_SHA = _Cipher(
-        id=0x0032,
-        name="TLS_DHE_DSS_WITH_AES_128_CBC_SHA",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_AES_128_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1085,11 +802,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_DSS_WITH_AES_256_CBC_SHA = _Cipher(
-        id=0x0038,
-        name="TLS_DHE_DSS_WITH_AES_256_CBC_SHA",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_AES_256_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1100,11 +814,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_DSS_WITH_AES_128_CBC_SHA256 = _Cipher(
-        id=0x0040,
-        name="TLS_DHE_DSS_WITH_AES_128_CBC_SHA256",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_AES_128_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1115,11 +826,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_DSS_WITH_AES_256_CBC_SHA256 = _Cipher(
-        id=0x006A,
-        name="TLS_DHE_DSS_WITH_AES_256_CBC_SHA256",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_AES_256_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1130,11 +838,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_DSS_WITH_AES_128_GCM_SHA256 = _Cipher(
-        id=0x00A2,
-        name="TLS_DHE_DSS_WITH_AES_128_GCM_SHA256",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_AES_128_GCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1145,11 +850,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_DSS_WITH_AES_256_GCM_SHA384 = _Cipher(
-        id=0x00A3,
-        name="TLS_DHE_DSS_WITH_AES_256_GCM_SHA384",
+    ),
+    CipherSuite.TLS_DHE_DSS_WITH_AES_256_GCM_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1160,11 +862,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.DHE,
         auth=Authentication.DSS,
-    )
-
-    TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA = _Cipher(
-        id=0x0016,
-        name="TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=112,
@@ -1175,11 +874,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_128_CBC_SHA = _Cipher(
-        id=0x0033,
-        name="TLS_DHE_RSA_WITH_AES_128_CBC_SHA",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_128_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1190,11 +886,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_256_CBC_SHA = _Cipher(
-        id=0x0039,
-        name="TLS_DHE_RSA_WITH_AES_256_CBC_SHA",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_256_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1205,11 +898,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_128_CBC_SHA256 = _Cipher(
-        id=0x0067,
-        name="TLS_DHE_RSA_WITH_AES_128_CBC_SHA256",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_128_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1220,11 +910,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_256_CBC_SHA256 = _Cipher(
-        id=0x006B,
-        name="TLS_DHE_RSA_WITH_AES_256_CBC_SHA256",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_256_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1235,11 +922,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_128_CCM = _Cipher(
-        id=0xC09E,
-        name="TLS_DHE_RSA_WITH_AES_128_CCM",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_128_CCM: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1250,11 +934,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_256_CCM = _Cipher(
-        id=0xC09F,
-        name="TLS_DHE_RSA_WITH_AES_256_CCM",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_256_CCM: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1265,11 +946,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_128_CCM_8 = _Cipher(
-        id=0xC0A2,
-        name="TLS_DHE_RSA_WITH_AES_128_CCM_8",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_128_CCM_8: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1280,11 +958,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_256_CCM_8 = _Cipher(
-        id=0xC0A3,
-        name="TLS_DHE_RSA_WITH_AES_256_CCM_8",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_256_CCM_8: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1295,11 +970,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_128_GCM_SHA256 = _Cipher(
-        id=0x009E,
-        name="TLS_DHE_RSA_WITH_AES_128_GCM_SHA256",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_128_GCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1310,11 +982,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_AES_256_GCM_SHA384 = _Cipher(
-        id=0x009F,
-        name="TLS_DHE_RSA_WITH_AES_256_GCM_SHA384",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_AES_256_GCM_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1325,11 +994,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256 = _Cipher(
-        id=0xCCAA,
-        name="TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+    ),
+    CipherSuite.TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1340,11 +1006,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.DHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_NULL_SHA = _Cipher(
-        id=0xC010,
-        name="TLS_ECDHE_RSA_WITH_NULL_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_NULL_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=0,
@@ -1355,11 +1018,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_RC4_128_SHA = _Cipher(
-        id=0xC011,
-        name="TLS_ECDHE_RSA_WITH_RC4_128_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_RC4_128_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1370,11 +1030,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA = _Cipher(
-        id=0xC012,
-        name="TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=112,
@@ -1385,11 +1042,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA = _Cipher(
-        id=0xC013,
-        name="TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1400,11 +1054,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA = _Cipher(
-        id=0xC014,
-        name="TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1415,11 +1066,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256 = _Cipher(
-        id=0xC027,
-        name="TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1430,11 +1078,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384 = _Cipher(
-        id=0xC028,
-        name="TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1445,11 +1090,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 = _Cipher(
-        id=0xC02F,
-        name="TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1460,11 +1102,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 = _Cipher(
-        id=0xC030,
-        name="TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1475,11 +1114,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 = _Cipher(
-        id=0xCCA8,
-        name="TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+    ),
+    CipherSuite.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1490,11 +1126,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.RSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_NULL_SHA = _Cipher(
-        id=0xC006,
-        name="TLS_ECDHE_ECDSA_WITH_NULL_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_NULL_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=0,
@@ -1505,11 +1138,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_RC4_128_SHA = _Cipher(
-        id=0xC007,
-        name="TLS_ECDHE_ECDSA_WITH_RC4_128_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_RC4_128_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1520,11 +1150,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA = _Cipher(
-        id=0xC008,
-        name="TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=112,
@@ -1535,11 +1162,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA = _Cipher(
-        id=0xC009,
-        name="TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1550,11 +1174,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA = _Cipher(
-        id=0xC00A,
-        name="TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1565,11 +1186,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256 = _Cipher(
-        id=0xC023,
-        name="TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1580,11 +1198,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384 = _Cipher(
-        id=0xC024,
-        name="TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1595,11 +1210,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_128_CCM = _Cipher(
-        id=0xC0AC,
-        name="TLS_ECDHE_ECDSA_WITH_AES_128_CCM",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CCM: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1610,11 +1222,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_256_CCM = _Cipher(
-        id=0xC0AD,
-        name="TLS_ECDHE_ECDSA_WITH_AES_256_CCM",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CCM: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1625,11 +1234,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8 = _Cipher(
-        id=0xC0AE,
-        name="TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1640,11 +1246,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8 = _Cipher(
-        id=0xC0AF,
-        name="TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CCM_8: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1655,11 +1258,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256 = _Cipher(
-        id=0xC02B,
-        name="TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1670,11 +1270,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 = _Cipher(
-        id=0xC02C,
-        name="TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1685,11 +1282,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 = _Cipher(
-        id=0xCCA9,
-        name="TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+    ),
+    CipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_2,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=256,
@@ -1700,11 +1294,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.ECDHE,
         auth=Authentication.ECDSA,
-    )
-
-    TLS_FALLBACK_SCSV = _Cipher(
-        id=0x5600,
-        name="TLS_FALLBACK_SCSV",
+    ),
+    CipherSuite.TLS_FALLBACK_SCSV: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=0,
@@ -1715,11 +1306,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
-
-    TLS_EMPTY_RENEGOTIATION_INFO_SCSV = _Cipher(
-        id=0x00FF,
-        name="TLS_EMPTY_RENEGOTIATION_INFO_SCSV",
+    ),
+    CipherSuite.TLS_EMPTY_RENEGOTIATION_INFO_SCSV: _Cipher(
         minimum_version=TLSVersion.TLSv1,
         maximum_version=TLSVersion.TLSv1_2,
         strength_bits=128,
@@ -1730,11 +1318,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
-
-    TLS_AES_128_GCM_SHA256 = _Cipher(
-        id=0x1301,
-        name="TLS_AES_128_GCM_SHA256",
+    ),
+    CipherSuite.TLS_AES_128_GCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_3,
         maximum_version=TLSVersion.TLSv1_3,
         strength_bits=128,
@@ -1745,11 +1330,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
-
-    TLS_AES_256_GCM_SHA384 = _Cipher(
-        id=0x1302,
-        name="TLS_AES_256_GCM_SHA384",
+    ),
+    CipherSuite.TLS_AES_256_GCM_SHA384: _Cipher(
         minimum_version=TLSVersion.TLSv1_3,
         maximum_version=TLSVersion.TLSv1_3,
         strength_bits=256,
@@ -1760,11 +1342,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA384,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
-
-    TLS_CHACHA20_POLY1305_SHA256 = _Cipher(
-        id=0x1303,
-        name="TLS_CHACHA20_POLY1305_SHA256",
+    ),
+    CipherSuite.TLS_CHACHA20_POLY1305_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_3,
         maximum_version=TLSVersion.TLSv1_3,
         strength_bits=256,
@@ -1775,11 +1354,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
-
-    TLS_AES_128_CCM_SHA256 = _Cipher(
-        id=0x1304,
-        name="TLS_AES_128_CCM_SHA256",
+    ),
+    CipherSuite.TLS_AES_128_CCM_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_3,
         maximum_version=TLSVersion.TLSv1_3,
         strength_bits=128,
@@ -1790,11 +1366,8 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
-
-    TLS_AES_128_CCM_8_SHA256 = _Cipher(
-        id=0x1305,
-        name="TLS_AES_128_CCM_8_SHA256",
+    ),
+    CipherSuite.TLS_AES_128_CCM_8_SHA256: _Cipher(
         minimum_version=TLSVersion.TLSv1_3,
         maximum_version=TLSVersion.TLSv1_3,
         strength_bits=128,
@@ -1805,4 +1378,226 @@ class CipherSuite(TLSEnum):
         prf_hash=HashAlgorithm.SHA256,
         kea=KeyExchange.NONE,
         auth=Authentication.NONE,
-    )
+    ),
+}
+
+
+@dataclass(frozen=True)
+class _Group:
+    minimum_version: int
+    maximum_version: int
+    kea: KeyExchange
+
+
+_GROUPS: dict[NamedGroup, _Group] = {
+    # RFC 4492 / RFC 8422 NIST curves
+    NamedGroup.SECP192R1: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        kea=KeyExchange.ECDHE,
+    ),
+    NamedGroup.SECP224R1: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        kea=KeyExchange.ECDHE,
+    ),
+    NamedGroup.SECP256R1: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    ),
+    NamedGroup.SECP384R1: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    ),
+    NamedGroup.SECP521R1: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    ),
+    # RFC 8422 classical X25519 / X448
+    NamedGroup.X25519: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    ),
+    NamedGroup.X448: _Group(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE,
+    ),
+    # RFC 7919 FFDHE groups
+    NamedGroup.FFDHE2048: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    ),
+    NamedGroup.FFDHE3072: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    ),
+    NamedGroup.FFDHE4096: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    ),
+    NamedGroup.FFDHE6144: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    ),
+    NamedGroup.FFDHE8192: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.DHE,
+    ),
+    # Post-quantum / hybrid KEM groups
+    NamedGroup.SECP256R1MLKEM768: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE_MLKEM,
+    ),
+    NamedGroup.X25519MLKEM768: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE_MLKEM,
+    ),
+    NamedGroup.SECP384R1MLKEM1024: _Group(
+        minimum_version=TLSVersion.TLSv1_3,
+        maximum_version=TLSVersion.TLSv1_3,
+        kea=KeyExchange.ECDHE_MLKEM,
+    ),
+}
+
+
+@dataclass(frozen=True)
+class _SigScheme:
+    minimum_version: int
+    maximum_version: int
+    digest: HashAlgorithm
+
+
+_SIG_SCHEMES = {
+    SignatureScheme.RSA_MD5: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.MD5,
+    ),
+    SignatureScheme.RSA_PKCS1_SHA1: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA1,
+    ),
+    SignatureScheme.RSA_PKCS1_SHA224: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA224,
+    ),
+    SignatureScheme.RSA_PKCS1_SHA256: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA256,
+    ),
+    SignatureScheme.RSA_PKCS1_SHA384: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA384,
+    ),
+    SignatureScheme.RSA_PKCS1_SHA512: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA512,
+    ),
+    SignatureScheme.RSA_PSS_RSAE_SHA256: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA256,
+    ),
+    SignatureScheme.RSA_PSS_RSAE_SHA384: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA384,
+    ),
+    SignatureScheme.RSA_PSS_RSAE_SHA512: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA512,
+    ),
+    SignatureScheme.RSA_PSS_PSS_SHA256: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA256,
+    ),
+    SignatureScheme.RSA_PSS_PSS_SHA384: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA384,
+    ),
+    SignatureScheme.RSA_PSS_PSS_SHA512: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA512,
+    ),
+    SignatureScheme.DSA_SHA1: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA1,
+    ),
+    SignatureScheme.DSA_SHA224: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA224,
+    ),
+    SignatureScheme.DSA_SHA256: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA256,
+    ),
+    SignatureScheme.DSA_SHA384: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA384,
+    ),
+    SignatureScheme.DSA_SHA512: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA512,
+    ),
+    SignatureScheme.ECDSA_SHA1: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA1,
+    ),
+    SignatureScheme.ECDSA_SHA224: _SigScheme(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
+        digest=HashAlgorithm.SHA224,
+    ),
+    SignatureScheme.ECDSA_SECP256R1_SHA256: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA256,
+    ),
+    SignatureScheme.ECDSA_SECP384R1_SHA384: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA384,
+    ),
+    SignatureScheme.ECDSA_SECP521R1_SHA512: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.SHA512,
+    ),
+    SignatureScheme.ED25519: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.NONE,
+    ),
+    SignatureScheme.ED448: _SigScheme(
+        minimum_version=TLSVersion.TLSv1_2,
+        maximum_version=TLSVersion.TLSv1_3,
+        digest=HashAlgorithm.NONE,
+    ),
+}
