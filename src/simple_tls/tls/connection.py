@@ -276,7 +276,7 @@ class TLSConnection:
                 content_type, data = self._open_record()
             except TLSEOFError:
                 if self._read_shutdown == Shutdown.CLOSE_NOTIFY:
-                    raise TLSZeroReturnError from None
+                    raise TLSZeroReturnError("protocol is shutdown") from None
                 raise
 
             if content_type != ContentType.APPLICATION_DATA:
@@ -327,6 +327,8 @@ class TLSConnection:
             self.do_handshake()
 
         if self._write_shutdown != Shutdown.NONE:
+            if self._write_shutdown == Shutdown.CLOSE_NOTIFY:
+                raise TLSZeroReturnError("protocol is shutdown")
             raise TLSEOFError("protocol is shutdown")
 
         fragment_len = self._send_record_limit
