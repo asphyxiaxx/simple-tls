@@ -175,7 +175,7 @@ class TLSConnection:
         return self._handshake.ech_status
 
     @property
-    def protocol_version(self) -> int | None:
+    def protocol_version(self) -> TLSVersion | None:
         return self._handshake.protocol_version
 
     @property

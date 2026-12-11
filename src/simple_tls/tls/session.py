@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from cryptography import x509
 
 from simple_tls.codec import Parser, Writer
-from simple_tls.tls.constants import CipherSuite
+from simple_tls.tls.constants import CipherSuite, TLSVersion
 from simple_tls.tls.enums import Protocol
 from simple_tls.tls.utils import Buffer, utcnow
 
@@ -43,7 +43,7 @@ class TLSSession:
     """indicate this session was create by server side"""
     not_resumable: bool = False
     """"""
-    version: int | None = None
+    version: TLSVersion | None = None
     """TLS version"""
     cipher_suite: CipherSuite | None = None
     """selected cipher suite"""
@@ -161,7 +161,7 @@ class TLSSession:
 
         protocol = Protocol(parser.read_int(1))
         is_server = bool(parser.read_int(1))
-        version = parser.read_int(2)
+        version = TLSVersion(parser.read_int(2))
         cipher_suite = CipherSuite(parser.read_int(2))
         secret = parser.read_prefixed_bytes(2)
         session_id = parser.read_prefixed_bytes(2)

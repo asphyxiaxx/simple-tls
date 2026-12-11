@@ -24,21 +24,21 @@ from simple_tls.tls.config import Credential, ECHKey, TLSConfiguration
 from simple_tls.tls.connection import TLSConnection
 from simple_tls.tls.constants import (
     AlertDescription,
-    Authentication,
     CertificateCompression,
     CipherSuite,
     HashAlgorithm,
-    KeyExchange,
     NamedGroup,
     SignatureScheme,
-    Symmetric,
     TLSVersion,
 )
 from simple_tls.tls.enums import (
+    Authentication,
     Direction,
     EarlyDataStatus,
     ECHStatus,
+    KeyExchange,
     Protocol,
+    Symmetric,
     VerifyMode,
 )
 from simple_tls.tls.exceptions import (

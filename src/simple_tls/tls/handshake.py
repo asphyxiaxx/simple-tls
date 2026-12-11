@@ -58,7 +58,6 @@ from simple_tls.tls.config import Credential, TLSConfiguration
 from simple_tls.tls.constants import (
     TLS13_CLIENT_CONTEXT_STRING,
     TLS13_SERVER_CONTEXT_STRING,
-    Authentication,
     CipherSuite,
     ClientCertificateType,
     Compression,
@@ -71,11 +70,13 @@ from simple_tls.tls.constants import (
     TLSVersion,
 )
 from simple_tls.tls.enums import (
+    Authentication,
     Direction,
     EarlyDataStatus,
     ECHStatus,
     Epoch,
     Protocol,
+    State,
     Status,
 )
 from simple_tls.tls.extensions import Extensions, StatusRequestCertExtension
@@ -190,10 +191,10 @@ class TLSHandshake:
         # Configuration & version bounds
         self._configuration: TLSConfiguration = configuration
         self._protocol: Protocol = configuration.protocol
-        self._minimum_version: int = version_from_wire(
+        self._minimum_version: TLSVersion = version_from_wire(
             self._protocol, configuration.minimum_version
         )
-        self._maximum_version: int = version_from_wire(
+        self._maximum_version: TLSVersion = version_from_wire(
             self._protocol, configuration.maximum_version
         )
         if self._minimum_version > self._maximum_version:
@@ -294,9 +295,9 @@ class TLSHandshake:
                     self._alps[protocol] = settings
 
         # Connection, session & handshake state
-        self._state: int = 0
+        self._state: State
         self._error: bool = False
-        self._version: int | None = None
+        self._version: TLSVersion | None = None
         self._is_early_version: bool = False
         self._server_name: bytes | None = None
         self._cipher_suite: CipherSuite | None = None
@@ -335,14 +336,14 @@ class TLSHandshake:
         self._key_schedule: KeySchedule | None = None
 
         # Dispatch function
-        self._handle_dispatch: dict[int, Callable[[], Status]] = {}
+        self._handle_dispatch: dict[State, Callable[[], Status]]
 
     @property
     def done(self) -> bool:
         raise NotImplementedError
 
     @property
-    def state(self) -> int:
+    def state(self) -> State:
         return self._state
 
     @property
@@ -424,7 +425,7 @@ class TLSHandshake:
         return self._cipher_suite
 
     @property
-    def protocol_version(self) -> int | None:
+    def protocol_version(self) -> TLSVersion | None:
         if self._version is not None:
             return version_to_wire(self._protocol, self._version)
         return None
@@ -576,7 +577,7 @@ class TLSHandshake:
         if update_hash:
             self._transcript.update_hash(handshake_data)
 
-    def _set_state(self, state: int) -> None:
+    def _set_state(self, state: State) -> None:
         # print(f"TLS {self.state} -> {state}")
         self._state = state
 

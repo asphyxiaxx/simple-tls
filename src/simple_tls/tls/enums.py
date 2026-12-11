@@ -24,27 +24,27 @@ import enum
 
 
 class Protocol(int, enum.Enum):
-    TLS = 0
-    DTLS = 1
-    QUIC = 2
+    TLS = enum.auto()
+    DTLS = enum.auto()
+    QUIC = enum.auto()
 
 
 class VerifyMode(int, enum.Enum):
-    CERT_NONE = 0
-    CERT_OPTIONAL = 1
-    CERT_REQUIRED = 2
+    CERT_NONE = enum.auto()
+    CERT_OPTIONAL = enum.auto()
+    CERT_REQUIRED = enum.auto()
 
 
 class Direction(int, enum.Enum):
-    READ = 0
-    WRITE = 1
+    READ = enum.auto()
+    WRITE = enum.auto()
 
 
 class Epoch(int, enum.Enum):
-    INITIAL = 0
-    ZERO_RTT = 1
-    HANDSHAKE = 2
-    APPLICATION_DATA = 3
+    INITIAL = enum.auto()
+    ZERO_RTT = enum.auto()
+    HANDSHAKE = enum.auto()
+    APPLICATION_DATA = enum.auto()
 
 
 class Status(int, enum.Enum):
@@ -70,19 +70,55 @@ class ClientHelloType(int, enum.Enum):
     OUTER = enum.auto()
 
 
+class Symmetric(int, enum.Enum):
+    NULL = enum.auto()
+    RC4_128 = enum.auto()
+    TRIPLE_DES_EDE_CBC = enum.auto()
+    AES_128_CBC = enum.auto()
+    AES_256_CBC = enum.auto()
+    AES_128_GCM = enum.auto()
+    AES_256_GCM = enum.auto()
+    CHACHA20_POLY1305 = enum.auto()
+    CHACHA20_DRAFT_00 = enum.auto()
+    AES_128_CCM = enum.auto()
+    AES_256_CCM = enum.auto()
+    AES_128_CCM_8 = enum.auto()
+    AES_256_CCM_8 = enum.auto()
+
+
+class KeyExchange(int, enum.Enum):
+    RSA = enum.auto()
+    DHE = enum.auto()
+    ECDHE = enum.auto()
+    ECDHE_MLKEM = enum.auto()
+    NONE = enum.auto()
+
+
+class Authentication(int, enum.Enum):
+    RSA = enum.auto()
+    DSS = enum.auto()
+    ECDSA = enum.auto()
+    ANON = enum.auto()
+    NONE = enum.auto()
+
+
 class ECHStatus(int, enum.Enum):
-    NONE = 0
-    ACCEPTED = 1
-    REJECTED = 2
+    NONE = enum.auto()
+    ACCEPTED = enum.auto()
+    REJECTED = enum.auto()
 
 
 class EarlyDataStatus(int, enum.Enum):
-    NONE = 0
-    ACCEPTED = 1
-    REJECTED = 2
+    NONE = enum.auto()
+    ACCEPTED = enum.auto()
+    REJECTED = enum.auto()
 
 
-class ClientState(int, enum.Enum):
+class State(int, enum.Enum):
+    pass
+
+
+class ClientState(State):
     START_CONNECT = enum.auto()
     ENTER_EARLY_DATA = enum.auto()
     ENTER_EARLY_DATA_COMPAT = enum.auto()
@@ -126,7 +162,7 @@ class ClientState(int, enum.Enum):
     COMPLETE_UPDATE_TRAFFIC = enum.auto()
 
 
-class ServerState(int, enum.Enum):
+class ServerState(State):
     START_ACCEPT = enum.auto()
     READ_CLIENT_HELLO = enum.auto()
     SELECT_PARAMETERS = enum.auto()

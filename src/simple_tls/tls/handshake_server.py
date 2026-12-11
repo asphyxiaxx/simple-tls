@@ -53,7 +53,6 @@ from simple_tls.tls.constants import (
     TLS13_HRR_SENTINEL,
     TLS13_SERVER_CONTEXT_STRING,
     AlertDescription,
-    Authentication,
     CipherSuite,
     ClientCertificateType,
     Compression,
@@ -62,21 +61,22 @@ from simple_tls.tls.constants import (
     ECPointFormat,
     ExtensionType,
     HandshakeType,
-    KeyExchange,
     KeyUpdateMessageType,
     NamedGroup,
     PSKKeyExchangeMode,
     SignatureScheme,
-    Symmetric,
     TLSVersion,
 )
 from simple_tls.tls.enums import (
+    Authentication,
     Direction,
     EarlyDataStatus,
     ECHStatus,
     Epoch,
+    KeyExchange,
     ServerState,
     Status,
+    Symmetric,
     VerifyMode,
 )
 from simple_tls.tls.extensions import (
@@ -244,7 +244,7 @@ class TLSHandshakeServer(TLSHandshake):
         # Handshake & connection state
         self._state = ServerState.START_ACCEPT
         self._extensions_recv: set[int] = set()
-        self._server_version: int | None = None
+        self._server_version: TLSVersion | None = None
         self._public_server_name: bytes | None = None
         self._ack_server_name: bool = False
         self._cookie: bytes | None = None
@@ -397,8 +397,8 @@ class TLSHandshakeServer(TLSHandshake):
             client_versions,
             AlertProtocolVersion("no supported protocol version"),
         )
-        self._version = version
-        self._server_version = min(TLSVersion.TLSv1_2, version)
+        self._version = TLSVersion(version)
+        self._server_version = min(TLSVersion.TLSv1_2, self._version)
 
         if (
             version < self._maximum_version

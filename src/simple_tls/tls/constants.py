@@ -23,6 +23,8 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass
 
+from simple_tls.tls.enums import Authentication, KeyExchange, Symmetric
+
 TLS11_DOWNGRADE_SENTINEL = b"DOWNGRD\x00"
 TLS12_DOWNGRADE_SENTINEL = b"DOWNGRD\x01"
 TLS13_HRR_SENTINEL = b"\xcf!\xadt\xe5\x9aa\x11\xbe\x1d\x8c\x02\x1ee\xb8\x91\xc2\xa2\x11\x16z\xbb\x8c^\x07\x9e\t\xe2\xc8\xa83\x9c"  # noqa: E501
@@ -52,38 +54,6 @@ GREASES = (
 
 def _sigscheme(hash_algorithm: int, signature_algorithm: int) -> int:
     return (hash_algorithm << 8) | signature_algorithm
-
-
-class Symmetric(enum.IntEnum):
-    NULL = enum.auto()
-    RC4_128 = enum.auto()
-    TRIPLE_DES_EDE_CBC = enum.auto()
-    AES_128_CBC = enum.auto()
-    AES_256_CBC = enum.auto()
-    AES_128_GCM = enum.auto()
-    AES_256_GCM = enum.auto()
-    CHACHA20_POLY1305 = enum.auto()
-    CHACHA20_DRAFT_00 = enum.auto()
-    AES_128_CCM = enum.auto()
-    AES_256_CCM = enum.auto()
-    AES_128_CCM_8 = enum.auto()
-    AES_256_CCM_8 = enum.auto()
-
-
-class KeyExchange(enum.IntEnum):
-    RSA = enum.auto()
-    DHE = enum.auto()
-    ECDHE = enum.auto()
-    ECDHE_MLKEM = enum.auto()
-    NONE = enum.auto()
-
-
-class Authentication(enum.IntEnum):
-    RSA = enum.auto()
-    DSS = enum.auto()
-    ECDSA = enum.auto()
-    ANON = enum.auto()
-    NONE = enum.auto()
 
 
 # TLS constants
@@ -574,8 +544,8 @@ class CipherSuite(TLSEnum):
 
 @dataclass(frozen=True)
 class _Cipher:
-    minimum_version: int
-    maximum_version: int
+    minimum_version: TLSVersion
+    maximum_version: TLSVersion
     strength_bits: int
     alg_bits: int
     aead: bool
@@ -1384,8 +1354,8 @@ _CIPHERS: dict[CipherSuite, _Cipher] = {
 
 @dataclass(frozen=True)
 class _Group:
-    minimum_version: int
-    maximum_version: int
+    minimum_version: TLSVersion
+    maximum_version: TLSVersion
     kea: KeyExchange
 
 
@@ -1474,8 +1444,8 @@ _GROUPS: dict[NamedGroup, _Group] = {
 
 @dataclass(frozen=True)
 class _SigScheme:
-    minimum_version: int
-    maximum_version: int
+    minimum_version: TLSVersion
+    maximum_version: TLSVersion
     digest: HashAlgorithm
 
 

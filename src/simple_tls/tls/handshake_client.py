@@ -54,7 +54,6 @@ from simple_tls.tls.constants import (
     TLS12_DOWNGRADE_SENTINEL,
     TLS13_CLIENT_CONTEXT_STRING,
     TLS13_HRR_SENTINEL,
-    Authentication,
     CipherSuite,
     ECCurveType,
     ECHClientHelloType,
@@ -62,22 +61,23 @@ from simple_tls.tls.constants import (
     HandshakeType,
     HpkeAeadId,
     HpkeKdfId,
-    KeyExchange,
     KeyUpdateMessageType,
     NamedGroup,
     PSKKeyExchangeMode,
     SignatureScheme,
-    Symmetric,
     TLSVersion,
 )
 from simple_tls.tls.enums import (
+    Authentication,
     ClientHelloType,
     ClientState,
     Direction,
     EarlyDataStatus,
     ECHStatus,
     Epoch,
+    KeyExchange,
     Status,
+    Symmetric,
     VerifyMode,
 )
 from simple_tls.tls.extensions import (
@@ -216,7 +216,7 @@ class TLSHandshakeClient(TLSHandshake):
         # Handshake & connection state
         self._state = ClientState.START_CONNECT
         self._extensions_sent: set[int] = set()
-        self._client_version: int | None = None
+        self._client_version: TLSVersion | None = None
         self._server_name = server_name
         self._offered_session: TLSSession | None = configuration.session
         self._credential: Credential | None = None
@@ -485,15 +485,15 @@ class TLSHandshakeClient(TLSHandshake):
 
         supported_vers_ext = extensions.get(SupportedVersionsServerExtension)
         if supported_vers_ext is not None:
-            if not self._maximum_version > TLSVersion.TLSv1_2:
+            if self._maximum_version <= TLSVersion.TLSv1_2:
                 raise AlertIllegalParameter(
                     "received unexpected supported version extension"
                 )
-            if not version == TLSVersion.TLSv1_2:
+            if version != TLSVersion.TLSv1_2:
                 raise AlertIllegalParameter(
                     "received invalid protocol version"
                 )
-            if not supported_vers_ext.data > TLSVersion.TLSv1_2:
+            if supported_vers_ext.data <= TLSVersion.TLSv1_2:
                 raise AlertIllegalParameter(
                     "received unknown protocol version"
                 )
@@ -508,7 +508,7 @@ class TLSHandshakeClient(TLSHandshake):
                 "received protocol version newer than specified"
             )
 
-        self._version = version
+        self._version = TLSVersion(version)
         self._is_early_version = False
 
         # Compression method

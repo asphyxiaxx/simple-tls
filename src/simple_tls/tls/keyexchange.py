@@ -33,7 +33,8 @@ from simple_tls.crypto.utils import (
     get_random_bytes,
     int_to_bytes,
 )
-from simple_tls.tls.constants import KeyExchange, NamedGroup
+from simple_tls.tls.constants import NamedGroup
+from simple_tls.tls.enums import KeyExchange
 from simple_tls.tls.utils import Buffer, StrOrBytesPath
 
 

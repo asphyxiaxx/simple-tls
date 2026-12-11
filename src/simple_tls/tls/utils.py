@@ -119,17 +119,17 @@ def ip_address(server_name: Buffer) -> IPAddress | None:
         return None
 
 
-def version_from_wire(protocol: Protocol, version: int) -> int:
+def version_from_wire(protocol: Protocol, version: int) -> TLSVersion:
     if protocol == Protocol.TLS:
         if version in TLS_VERSIONS:
-            return version
+            return TLSVersion(version)
     raise ValueError(f"unknown version {version}")
 
 
-def version_to_wire(protocol: Protocol, version: int) -> int:
+def version_to_wire(protocol: Protocol, version: int) -> TLSVersion:
     if protocol == Protocol.TLS:
         if version in TLS_VERSIONS:
-            return version
+            return TLSVersion(version)
     raise ValueError(f"unknown version {version}")
 
 
