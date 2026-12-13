@@ -384,15 +384,18 @@ class SANValidator(Validator):
         # if IP, compare iPAddress entries
         san = extension.value
         if ip_addr is not None:
-            for entry in san.get_values_for_type(x509.IPAddress):
+            ip_entries = san.get_values_for_type(x509.IPAddress)
+            for entry in ip_entries:
                 if ip_addr == entry:
                     return
-        else:
-            dns_names = san.get_values_for_type(x509.DNSName)
-            for dns in dns_names:
-                if self._dnsname_match(dns, server_name):
-                    return
+            raise AlertBadCertificate(
+                f"IP '{ip_addr}' not covered by {ip_entries}"
+            )
 
+        dns_names = san.get_values_for_type(x509.DNSName)
+        for dns in dns_names:
+            if self._dnsname_match(dns, server_name):
+                return
         raise AlertBadCertificate(
             f"server_name '{server_name}' not covered by {dns_names}"
         )
