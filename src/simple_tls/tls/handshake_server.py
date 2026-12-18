@@ -61,7 +61,7 @@ from simple_tls.tls.constants import (
     ECPointFormat,
     ExtensionType,
     HandshakeType,
-    KeyUpdateMessageType,
+    KeyUpdateRequest,
     NamedGroup,
     PSKKeyExchangeMode,
     SignatureScheme,
@@ -284,6 +284,7 @@ class TLSHandshakeServer(TLSHandshake):
             ServerState.PROCESS_CHANGE_CIPHER_SPEC: self._do_process_change_cipher_spec,
             ServerState.READ_NEXT_PROTO: self._do_read_next_proto,
             ServerState.READ_CLIENT_FINISHED: self._do_read_client_finished,
+            ServerState.SETUP_SESSION: self._do_setup_session,
             ServerState.SEND_SESSION_TICKET: self._do_send_session_ticket,
             ServerState.SEND_CHANGE_CIPHER_SPEC: self._do_send_change_cipher_spec,
             ServerState.SEND_SERVER_FINISHED: self._do_send_server_finished,
@@ -302,6 +303,7 @@ class TLSHandshakeServer(TLSHandshake):
             ServerState.READ_CLIENT_CERTIFICATE_TLS13: self._do_read_client_certificate_tls13,
             ServerState.READ_CLIENT_CERTIFICATE_VERIFY_TLS13: self._do_read_client_certificate_verify_tls13,
             ServerState.READ_CLIENT_FINISHED_TLS13: self._do_read_client_finished_tls13,
+            ServerState.SETUP_SESSION_TLS13: self._do_setup_session_tls13,
             ServerState.SEND_NEWSESSION_TICKET_TLS13: self._do_send_new_session_ticket_tls13,
             # Finish handshake
             ServerState.FINISHED_SERVER_HANDSHAKE: self._do_finish_server_handshake,
@@ -597,42 +599,31 @@ class TLSHandshakeServer(TLSHandshake):
             session = None
 
         if session is not None:
-            if (
-                session.extended_master_secret
-                and not self._extended_master_secret
-            ):
+            if self._extended_master_secret:
+                if not session.extended_master_secret:
+                    session = None
+            elif session.extended_master_secret:
                 raise AlertHandshakeFailure(
                     "resumed EMS session without EMS extension"
                 )
-            elif (
-                self._extended_master_secret
-                and not session.extended_master_secret
-            ):
-                session = None
 
         if session is not None:
-            assert session.secret
-
+            self._session_id = client_hello.session_id
+            self._session = session
             self._session_reused = True
             self._ticket_expected = False
-            self._session_id = client_hello.session_id
             self._setup_key(session.secret)
         else:
+            self._session_id = get_random_bytes(32)
             self._session_reused = False
             self._ticket_expected = (
                 ticket_ext is not None
                 and self.configuration.ticket_aead is not None
             )
-            self._session_id = get_random_bytes(32)
-            session = self._get_new_session()
-            session.session_id = self._session_id
-            session.cipher_suite = cipher_suite
             self._certificate_requested = (
                 self._verify_mode != VerifyMode.CERT_NONE
                 and cipher_suite.auth != Authentication.ANON
             )
-
-        self._session = session
 
         self.message_cb(Direction.READ, client_hello)
         self._next_handshake()
@@ -656,7 +647,7 @@ class TLSHandshakeServer(TLSHandshake):
         self._add_message(server_hello)
 
         if self._session_reused:
-            self._set_state(ServerState.SEND_SESSION_TICKET)
+            self._set_state(ServerState.SETUP_SESSION)
         else:
             self._set_state(ServerState.SEND_SERVER_CERTIFICATE)
         return Status.OK
@@ -681,16 +672,17 @@ class TLSHandshakeServer(TLSHandshake):
         assert self._version is not None
         assert self._cipher_suite is not None
 
-        cipher_suite = self._cipher_suite
-        if cipher_suite.kea == KeyExchange.RSA:
+        if self._cipher_suite.kea == KeyExchange.RSA:
             self._set_state(ServerState.SEND_SERVER_HELLO_DONE)
             return Status.OK
 
         version = self._version
+        cipher_suite = self._cipher_suite
         writer = Writer()
 
         if cipher_suite.kea == KeyExchange.ECDHE:
             assert self._group is not None
+
             self._key_exchange = ECDHKeyExchange(self._group)
             key_share = self._key_exchange.generate_share()
             writer.write_int(ECCurveType.NAMED_CURVE, 1)
@@ -698,6 +690,7 @@ class TLSHandshakeServer(TLSHandshake):
             writer.write_prefixed_bytes(key_share, 1)
         elif cipher_suite.kea == KeyExchange.DHE:
             assert self._dh_parameters is not None
+
             self._key_exchange = FFDHKeyExchange(self._dh_parameters)
             writer.write_prefixed_bytes(int_to_bytes(self._key_exchange.p), 2)
             writer.write_prefixed_bytes(int_to_bytes(self._key_exchange.g), 2)
@@ -731,11 +724,10 @@ class TLSHandshakeServer(TLSHandshake):
         if self._certificate_requested:
             version = self._version
             cert_request: CertificateRequestTLS12 | CertificateRequest
-            cert_types: list[int]
-            cert_authorities: tuple[bytes, ...] = ()
+            cert_types: list[int] = []
+            cert_authorities: list[bytes] = []
 
             if version == TLSVersion.TLSv1_2:
-                cert_types = []
                 sigschemes = self._signature_schemes
                 sigschemes_set = set(sigschemes)
 
@@ -752,7 +744,6 @@ class TLSHandshakeServer(TLSHandshake):
                     raise AlertInternalError(
                         "no supported signature algorithms"
                     )
-                sigschemes_set.isdisjoint
 
                 cert_request = CertificateRequestTLS12(
                     certificate_types=cert_types,
@@ -760,7 +751,7 @@ class TLSHandshakeServer(TLSHandshake):
                     signature_algorithms=sigschemes,
                 )
             else:
-                cert_types = [
+                cert_types += [
                     ClientCertificateType.RSA_SIGN,
                     ClientCertificateType.DSS_SIGN,
                     ClientCertificateType.ECDSA_SIGN,
@@ -789,11 +780,8 @@ class TLSHandshakeServer(TLSHandshake):
         if handshake is None:
             return Status.READ_HANDSHAKE
 
-        assert self._session is not None
-
         certificate = self._process_certificate(
             handshake=handshake,
-            session=self._session,
             allow_anon=(self._verify_mode != VerifyMode.CERT_REQUIRED),
         )
         self.message_cb(Direction.READ, certificate)
@@ -803,10 +791,8 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.OK
 
     def _do_verify_client_certificate(self) -> Status:
-        assert self._session is not None
-
-        if self._session.peer_cert is not None:
-            self._verify_x509(self._session)
+        if self._peer_cert_chain:
+            self._verify_x509()
 
         self._set_state(ServerState.READ_CLIENT_KEY_EXCHANGE)
         return Status.OK
@@ -818,7 +804,6 @@ class TLSHandshakeServer(TLSHandshake):
 
         assert self._version is not None
         assert self._cipher_suite is not None
-        assert self._session is not None
 
         cke = handshake.parse_as(ClientKeyExchange)
         version = self._version
@@ -865,32 +850,19 @@ class TLSHandshakeServer(TLSHandshake):
         self.message_cb(Direction.READ, cke)
         self._next_handshake()
 
-        if self._extended_master_secret:
-            label = b"extended master secret"
-            transcript = self._transcript
-        else:
-            label = b"master secret"
-            transcript = None
-
         # RFC 5246 section 8.1.2
         # Remove leading zeroes from premaster secret for DHE key exchange
         if cipher_suite.kea == KeyExchange.DHE:
             premaster_secret = premaster_secret.lstrip(b"\x00")
 
-        session = self._session
-        session.extended_master_secret = self._extended_master_secret
-        session.secret = self._derive_secret(
-            premaster_secret, label, transcript
-        )
-        self._setup_key(session.secret)
+        master_secret = self._derive_secret(premaster_secret)
+        self._setup_key(master_secret)
 
         self._set_state(ServerState.READ_CLIENT_CERTIFICATE_VERIFY)
         return Status.OK
 
     def _do_read_client_certificate_verify(self) -> Status:
-        assert self._session is not None
-
-        if self._session.peer_cert is None:
+        if self._peer_cert_chain is None:
             self._set_state(ServerState.READ_CHANGE_CIPHER_SPEC)
             return Status.OK
 
@@ -906,11 +878,7 @@ class TLSHandshakeServer(TLSHandshake):
         else:
             cert_verify = handshake.parse_as(CertificateVerify)
 
-        self._process_certificate_verify(
-            session=self._session,
-            cert_verify=cert_verify,
-            supported_sigschemes=self._signature_schemes,
-        )
+        self._process_certificate_verify(cert_verify, self._signature_schemes)
         self.message_cb(Direction.READ, cert_verify)
         self._next_handshake()
 
@@ -936,7 +904,6 @@ class TLSHandshakeServer(TLSHandshake):
             return Status.READ_HANDSHAKE
 
         next_proto = handshake.parse_as(NextProtocol)
-
         if next_proto.next_protocol not in self._npn_protocols:
             raise AlertIllegalParameter("peer selected unexpected next_proto")
 
@@ -953,14 +920,9 @@ class TLSHandshakeServer(TLSHandshake):
         if handshake is None:
             return Status.READ_HANDSHAKE
 
-        assert self._session is not None
-
         finished = handshake.parse_as(Finished)
-        master_secret = self._session.secret
-        expected_verify_data = self._derive_finished_verify_data(
-            master_secret, b"client finished"
-        )
-        if not compare_digest(finished.verify_data, expected_verify_data):
+        exp_verify_data = self._derive_finished_verify_data(b"client finished")
+        if not compare_digest(finished.verify_data, exp_verify_data):
             raise AlertDecryptError("finished verify data mismatch")
 
         self.message_cb(Direction.READ, finished)
@@ -969,22 +931,46 @@ class TLSHandshakeServer(TLSHandshake):
         if self._session_reused:
             self._set_state(ServerState.FINISHED_SERVER_HANDSHAKE)
         else:
-            self._set_state(ServerState.SEND_SESSION_TICKET)
+            self._set_state(ServerState.SETUP_SESSION)
+        return Status.OK
+
+    def _do_setup_session(self) -> Status:
+        if self._session is None:
+            assert self._version is not None
+            assert self._cipher_suite is not None
+            assert self._secret is not None
+
+            self._session = TLSSession(
+                is_server=True,
+                version=self._version,
+                cipher_suite=self._cipher_suite,
+                secret=self._secret,
+                not_resumable=True,
+                session_id=self._session_id,
+                extended_master_secret=self._extended_master_secret,
+                peer_cert_chain=self._peer_cert_chain,
+                verified_cert_chain=self._verifed_cert_chain,
+                peer_ocsp=self._peer_ocsp,
+            )
+        else:
+            self._session = self._session.rebase_time()
+
+        self._set_state(ServerState.SEND_SESSION_TICKET)
         return Status.OK
 
     def _do_send_session_ticket(self) -> Status:
-        if self._ticket_expected:
-            assert self._session is not None
+        if not self._ticket_expected:
+            self._set_state(ServerState.SEND_CHANGE_CIPHER_SPEC)
+            return Status.PACK_FLIGHT
 
-            session = self._session
-            session.rebase_time()
-            ticket = self._encrypt_session(session)
+        assert self._session is not None
 
-            if ticket:
-                ticket_lifetime = int(session.timeout.total_seconds())
-                new_session_ticket = NewSessionTicket(ticket_lifetime, ticket)
-                self.message_cb(Direction.WRITE, new_session_ticket)
-                self._add_message(new_session_ticket)
+        ticket = self._encrypt_session(self._session)
+        if ticket:
+            ticket_lifetime = int(self._session.timeout.total_seconds())
+            new_session_ticket = NewSessionTicket(ticket_lifetime, ticket)
+            self.message_cb(Direction.WRITE, new_session_ticket)
+            self._add_message(new_session_ticket)
 
         self._set_state(ServerState.SEND_CHANGE_CIPHER_SPEC)
         return Status.PACK_FLIGHT
@@ -994,14 +980,9 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.WRITE_CHANGE_CIPHER_SPEC
 
     def _do_send_server_finished(self) -> Status:
-        assert self._session is not None
-
         self._setup_traffic(Direction.WRITE)
 
-        master_secret = self._session.secret
-        verify_data = self._derive_finished_verify_data(
-            master_secret, b"server finished"
-        )
+        verify_data = self._derive_finished_verify_data(b"server finished")
         finished = Finished(verify_data)
         self.message_cb(Direction.WRITE, finished)
         self._add_message(finished)
@@ -1048,10 +1029,6 @@ class TLSHandshakeServer(TLSHandshake):
         extensions = client_hello.extensions
         self._process_extensions(extensions)
 
-        session = None
-        key_schedule = None
-        psk_kex_mode = None
-
         psk_ext = extensions.get(PSKClientExtension)
         if psk_ext is not None:
             psk_kex_modes_ext = extensions.get(PSKKeyExchangeModesExtension)
@@ -1065,7 +1042,8 @@ class TLSHandshakeServer(TLSHandshake):
                 )
 
             psk_kex_mode = negotiate(
-                self._psk_kex_modes, psk_kex_modes_ext.data
+                self._psk_kex_modes,
+                psk_kex_modes_ext.data,
             )
             if psk_kex_mode is not None:
                 binders = psk_ext.binders
@@ -1090,18 +1068,15 @@ class TLSHandshakeServer(TLSHandshake):
                     if not compare_digest(binders[index], expected_binder):
                         raise AlertDecryptError("binder mismatch")
 
+                    self._session = session
                     self._session_reused = True
                     self._psk_index = index
-                    # Store in case of HRR
                     self._pre_shared_key = (psk_identity, binder_key)
                     break
-
-        if self._session_reused:
-            assert session is not None
-            assert key_schedule is not None
-            new_session = session.copy()
-            new_session.renew_timeout()
         else:
+            psk_kex_mode = None
+
+        if not self._session_reused:
             if self._credential is None:
                 raise AlertHandshakeFailure("credential not provided")
             if self._peer_signature_schemes is None:
@@ -1126,8 +1101,6 @@ class TLSHandshakeServer(TLSHandshake):
                 self._peer_signature_schemes,
                 AlertHandshakeFailure("no supported signature algorithm"),
             )
-
-            new_session = self._get_new_session()
             key_schedule = KeySchedule(cipher_suite.prf_hash)
             key_schedule.extract(None)
 
@@ -1159,12 +1132,6 @@ class TLSHandshakeServer(TLSHandshake):
             # check if it is in client supported groups. If so, do a
             # Hello Retry Request else select key share from ecc curves
             # and dh groups
-            """
-            cipher_suite.minimum_version
-            <= version
-            <= cipher_suite.maximum_version
-            and cipher_suite.id in peer_cipher_suites
-            """
             for group in self._supported_groups:
                 if (
                     version < group.minimum_version
@@ -1181,30 +1148,15 @@ class TLSHandshakeServer(TLSHandshake):
             else:
                 raise AlertHandshakeFailure("no supported key shares group")
 
-        new_session.cipher_suite = self._cipher_suite
-        new_session.early_alpn = self._alpn_protocol
-
-        alps_ext = extensions.get(ALPSClientExtension)
-        if (
-            alps_ext is not None
-            and self._alpn_protocol is not None
-            and self._alpn_protocol in self._alps
-            and self._alpn_protocol in alps_ext.protocols
-        ):
-            new_session.has_alps = True
-            new_session.local_alps = self._alps[self._alpn_protocol]
-
-        self._session = new_session
         self._key_schedule = key_schedule
 
         # Early data key required update client hello hash
         self.message_cb(Direction.READ, client_hello)
         self._next_handshake()
 
+        hrr = False
         if self._cookie is not None or self._group_hrr is not None:
             hrr = True
-        else:
-            hrr = False
 
         if self._early_data_offered:
             if psk_ext is None:
@@ -1212,12 +1164,7 @@ class TLSHandshakeServer(TLSHandshake):
                     "received unexpected early data extension"
                 )
 
-            if self._session_reused:
-                assert session is not None
-                new_session.ticket_max_early_data = (
-                    session.ticket_max_early_data
-                )
-
+            session = self._session
             if (
                 self._enable_early_data
                 # RFC8446 Section 4.2.10
@@ -1229,16 +1176,14 @@ class TLSHandshakeServer(TLSHandshake):
                 and session.ticket_max_early_data > 0
                 and (self._alpn_protocol == session.early_alpn)
                 and (
-                    session.has_alps == new_session.has_alps
-                    and session.local_alps == new_session.local_alps
+                    session.has_alps == self._has_alps
+                    and session.local_alps == self._local_alps
                 )
             ):
                 self._early_data_status = EarlyDataStatus.ACCEPTED
+                self._peer_alps = session.peer_alps
+                self._max_early_data = session.ticket_max_early_data
 
-                if new_session.has_alps:
-                    new_session.peer_alps = session.peer_alps
-
-                # Install the 0-RTT decryption key
                 self._setup_secret_tls13(
                     direction=Direction.READ,
                     epoch=Epoch.ZERO_RTT,
@@ -1456,7 +1401,6 @@ class TLSHandshakeServer(TLSHandshake):
         assert self._server_version is not None
         assert self._cipher_suite is not None
         assert self._key_schedule is not None
-        assert self._session is not None
         assert self._key_schedule.generation == 1
 
         extensions = Extensions()
@@ -1527,7 +1471,6 @@ class TLSHandshakeServer(TLSHandshake):
 
     def _do_send_encrypted_extensions_tls13(self) -> Status:
         assert self._key_schedule is not None
-        assert self._session is not None
 
         self._setup_traffic_tls13(Direction.WRITE, Epoch.HANDSHAKE)
 
@@ -1583,7 +1526,6 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.OK
 
     def _do_send_server_finished_tls13(self) -> Status:
-        assert self._session is not None
         assert self._key_schedule is not None
         assert self._key_schedule.generation == 2
 
@@ -1644,10 +1586,8 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.OK
 
     def _do_read_client_encrypted_extensions_tls13(self) -> Status:
-        assert self._session is not None
-
         if not (
-            self._session.has_alps
+            self._has_alps
             and self._early_data_status != EarlyDataStatus.ACCEPTED
         ):
             self._set_state(ServerState.READ_CLIENT_CERTIFICATE_TLS13)
@@ -1661,14 +1601,14 @@ class TLSHandshakeServer(TLSHandshake):
 
         # Process extensions
         extensions = encrypted_extensiosn.extensions
-        allowed_extensions = set((ExtensionType.APPLICATION_SETTINGS,))
+        allowed_extensions = (ExtensionType.APPLICATION_SETTINGS,)
 
         # ALPS extension
         alps_ext = extensions.get(ALPSExtension)
         if alps_ext is None:
             raise AlertMissingExtension("missing ALPS extension")
 
-        self._session.peer_alps = alps_ext.settings
+        self._peer_alps = alps_ext.settings
 
         if not extensions.has_allowed(allowed_extensions):
             raise AlertUnsupportedExtension("received unexpected extensions")
@@ -1688,19 +1628,12 @@ class TLSHandshakeServer(TLSHandshake):
         if handshake is None:
             return Status.READ_HANDSHAKE
 
-        assert self._session is not None
-
         certificate = self._process_certificate_tls13(
             handshake=handshake,
-            session=self._session,
             allow_anon=(self._verify_mode != VerifyMode.CERT_REQUIRED),
-            allow_compression=True,
         )
-        if (
-            self._session.peer_cert is not None
-            and self._verify_mode != VerifyMode.CERT_NONE
-        ):
-            self._verify_x509(self._session)
+        if self._peer_cert_chain and self._verify_mode != VerifyMode.CERT_NONE:
+            self._verify_x509()
 
         self.message_cb(Direction.READ, certificate)
         self._next_handshake()
@@ -1709,9 +1642,7 @@ class TLSHandshakeServer(TLSHandshake):
         return Status.OK
 
     def _do_read_client_certificate_verify_tls13(self) -> Status:
-        assert self._session is not None
-
-        if self._session.peer_cert is None:
+        if not self._peer_cert_chain:
             self._set_state(ServerState.READ_CLIENT_FINISHED_TLS13)
             return Status.OK
 
@@ -1720,11 +1651,7 @@ class TLSHandshakeServer(TLSHandshake):
             return Status.READ_HANDSHAKE
 
         cert_verify = handshake.parse_as(CertificateVerifyTLS12)
-        self._process_certificate_verify(
-            session=self._session,
-            cert_verify=cert_verify,
-            supported_sigschemes=self._signature_schemes,
-        )
+        self._process_certificate_verify(cert_verify, self._signature_schemes)
         self.message_cb(Direction.READ, cert_verify)
         self._next_handshake()
 
@@ -1739,16 +1666,52 @@ class TLSHandshakeServer(TLSHandshake):
         assert self._key_schedule is not None
 
         finished = handshake.parse_as(Finished)
-        expected_verify_data = self._key_schedule.finished_verify_data(
+        exp_verify_data = self._key_schedule.finished_verify_data(
             self._dec_secret[Epoch.HANDSHAKE], self._transcript
         )
-        if not compare_digest(finished.verify_data, expected_verify_data):
+        if not compare_digest(finished.verify_data, exp_verify_data):
             raise AlertDecryptError("finished verify data mismatch")
 
         self.message_cb(Direction.READ, finished)
         self._next_handshake()
 
+        self._set_state(ServerState.SETUP_SESSION_TLS13)
+        return Status.OK
+
+    def _do_setup_session_tls13(self) -> Status:
+        assert self._version is not None
+        assert self._cipher_suite is not None
+
         self._setup_traffic_tls13(Direction.READ, Epoch.APPLICATION_DATA)
+
+        if not self._session_reused:
+            self._session = TLSSession(
+                is_server=True,
+                version=self._version,
+                cipher_suite=self._cipher_suite,
+                not_resumable=True,
+                early_alpn=self._alpn_protocol,
+                has_alps=self._has_alps,
+                local_alps=self._local_alps,
+                peer_alps=self._peer_alps,
+                peer_cert_chain=self._peer_cert_chain,
+                verified_cert_chain=self._verifed_cert_chain,
+            )
+        else:
+            assert self._session is not None
+            assert self._session.version == self._version
+
+            self._session = (
+                self._session.reset()
+                .renew_timeout()
+                .replace(
+                    cipher_suite=self._cipher_suite,
+                    early_alpn=self._alpn_protocol,
+                    has_alps=self._has_alps,
+                    local_alps=self._local_alps,
+                    peer_alps=self._peer_alps,
+                )
+            )
 
         self._set_state(ServerState.SEND_NEWSESSION_TICKET_TLS13)
         return Status.OK
@@ -1758,46 +1721,48 @@ class TLSHandshakeServer(TLSHandshake):
             self._set_state(ServerState.FINISHED_SERVER_HANDSHAKE)
             return Status.OK
 
-        assert self._key_schedule is not None
         assert self._session is not None
+        assert self._key_schedule is not None
         assert self._key_schedule.generation == 3
 
-        # Resumption master secret
         master_secret = self._key_schedule.derive_secret(
             b"res master", self._transcript
         )
-        session = self._session
-        session.rebase_time()
 
         extensions = Extensions()
 
         if self._enable_early_data and self._ticket_max_early_data > 0:
-            extensions.append(EarlyDataExtension(self._ticket_max_early_data))
-            session.ticket_max_early_data = self._ticket_max_early_data
+            ticket_max_early_data = self._ticket_max_early_data
+            extensions.append(EarlyDataExtension(ticket_max_early_data))
+        else:
+            ticket_max_early_data = 0
 
         for i in range(2):
             ticket_nonce = int_to_bytes(i, 1)
-
-            new_session = session.copy(include_noauth=True)
-            new_session.ticket = get_random_bytes(64)
-            new_session.ticket_age_add = bytes_to_int(get_random_bytes(4))
-            new_session.not_resumable = False
-            new_session.secret = self._key_schedule.resumption_secret(
+            secret = self._key_schedule.resumption_secret(
                 master_secret, ticket_nonce
+            )
+            new_session = self._session.replace(
+                secret=secret,
+                not_resumable=False,
+                ticket_age_add=bytes_to_int(get_random_bytes(4)),
+                ticket_max_early_data=self._ticket_max_early_data,
             )
 
             # Ticket
             ticket = self._encrypt_session(new_session)
-            if ticket:
-                new_session_ticket = NewSessionTicketTLS13(
-                    ticket_lifetime=int(new_session.timeout.total_seconds()),
-                    ticket_age_add=new_session.ticket_age_add,
-                    ticket_nonce=ticket_nonce,
-                    ticket=ticket,
-                    extensions=extensions,
-                )
-                self.message_cb(Direction.WRITE, new_session_ticket)
-                self._add_message(new_session_ticket, update_hash=False)
+            if not ticket:
+                continue
+
+            new_session_ticket = NewSessionTicketTLS13(
+                ticket_lifetime=int(new_session.timeout.total_seconds()),
+                ticket_age_add=new_session.ticket_age_add,
+                ticket_nonce=ticket_nonce,
+                ticket=ticket,
+                extensions=extensions,
+            )
+            self.message_cb(Direction.WRITE, new_session_ticket)
+            self._add_message(new_session_ticket, update_hash=False)
 
         self._set_state(ServerState.FINISHED_SERVER_HANDSHAKE)
         return Status.PACK_FLIGHT
@@ -1805,9 +1770,7 @@ class TLSHandshakeServer(TLSHandshake):
     def _do_finish_server_handshake(self) -> Status:
         assert self._session is not None
 
-        if not self._session_reused:
-            self._session.not_resumable = False
-
+        self._session = self._session.replace(not_resumable=False)
         self._session_established = True
 
         self._set_state(ServerState.DONE)
@@ -1846,8 +1809,8 @@ class TLSHandshakeServer(TLSHandshake):
             message_type = key_update.message_type
 
             if message_type not in (
-                KeyUpdateMessageType.UPDATE_NOT_REQUESTED,
-                KeyUpdateMessageType.UPDATE_REQUESTED,
+                KeyUpdateRequest.UPDATE_NOT_REQUESTED,
+                KeyUpdateRequest.UPDATE_REQUESTED,
             ):
                 raise AlertIllegalParameter(
                     "received invalid key update message type"
@@ -1858,10 +1821,8 @@ class TLSHandshakeServer(TLSHandshake):
 
             self._setup_upd_secret_tls13(Direction.READ)
 
-            if message_type == KeyUpdateMessageType.UPDATE_REQUESTED:
-                self._write_key_update(
-                    KeyUpdateMessageType.UPDATE_NOT_REQUESTED
-                )
+            if message_type == KeyUpdateRequest.UPDATE_REQUESTED:
+                self._write_key_update(KeyUpdateRequest.UPDATE_NOT_REQUESTED)
 
                 self._set_state(ServerState.COMPLETE_UPDATE_TRAFFIC)
                 return Status.PACK_FLIGHT
@@ -1887,7 +1848,6 @@ class TLSHandshakeServer(TLSHandshake):
 
     def _get_extensions(self) -> Extensions:
         assert self._version is not None
-        assert self._session is not None
 
         extensions = Extensions()
 
@@ -1918,10 +1878,10 @@ class TLSHandshakeServer(TLSHandshake):
 
             # ALPS
             if (
-                self._session.has_alps
+                self._has_alps
                 and self._early_data_status != EarlyDataStatus.ACCEPTED
             ):
-                extensions.append(ALPSExtension(self._session.local_alps))
+                extensions.append(ALPSExtension(self._local_alps))
         else:
             # Renegotiation Info
             if self._secure_renegotiation:
@@ -1980,6 +1940,17 @@ class TLSHandshakeServer(TLSHandshake):
             early_data_ext = extensions.get(EarlyDataServerExtension)
             if early_data_ext is not None:
                 self._early_data_offered = True
+
+            alps_ext = extensions.get(ALPSClientExtension)
+            if (
+                alps_ext is not None
+                and self._alpn_protocol is not None
+                and self._alpn_protocol in self._alps_dict
+                and self._alpn_protocol in alps_ext.protocols
+            ):
+                self._has_alps = True
+                self._local_alps = self._alps_dict[self._alpn_protocol]
+
         else:
             # Renegotiation info extension
             ri_ext = extensions.get(RenegotiationInfoExtension)
@@ -2262,7 +2233,7 @@ class TLSHandshakeServer(TLSHandshake):
             hello.extensions.append(ech_ext)
             transcript.update_hash(self._pack_message(hello))
 
-            accept_confirmation = key_schedule.ech_accept_confirmation(
+            accept_confirmation = key_schedule.ech_confirmation(
                 client_random, label, transcript
             )
             ech_ext.data = accept_confirmation
@@ -2274,7 +2245,7 @@ class TLSHandshakeServer(TLSHandshake):
             hello.random = server_random[:-8] + bytes(8)
             transcript.update_hash(self._pack_message(hello))
 
-            accept_confirmation = key_schedule.ech_accept_confirmation(
+            accept_confirmation = key_schedule.ech_confirmation(
                 client_random, label, transcript
             )
             server_random = server_random[:-8] + accept_confirmation

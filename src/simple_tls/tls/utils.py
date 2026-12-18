@@ -272,7 +272,9 @@ class KeySchedule:
         return self._algorithm.digest_size
 
     def certificate_verify_data(
-        self, context: bytes, transcript: Transcript
+        self,
+        context: bytes,
+        transcript: Transcript,
     ) -> bytes:
         return (
             (b"\x20" * 64)
@@ -282,7 +284,9 @@ class KeySchedule:
         )
 
     def finished_verify_data(
-        self, secret: bytes, transcript: Transcript
+        self,
+        secret: bytes,
+        transcript: Transcript,
     ) -> bytes:
         hmac_key = hkdf_expand_label(
             secret=secret,
@@ -294,8 +298,11 @@ class KeySchedule:
         data = transcript.digest(self._hash_algorithm)
         return hkdf_extract(hmac_key, data, self._algorithm)
 
-    def ech_accept_confirmation(
-        self, inner_client_random: bytes, label: bytes, transcript: Transcript
+    def ech_confirmation(
+        self,
+        inner_client_random: bytes,
+        label: bytes,
+        transcript: Transcript,
     ) -> bytes:
         secret = hkdf_extract(b"", inner_client_random, self._algorithm)
         data = transcript.digest(self._hash_algorithm)

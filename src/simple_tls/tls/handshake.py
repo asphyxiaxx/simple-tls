@@ -26,7 +26,6 @@ from typing import Any, ClassVar, Optional, TypeVar, cast
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
-from cryptography.x509.oid import ExtendedKeyUsageOID, PublicKeyAlgorithmOID
 
 from simple_tls.codec import ParseError, Parser
 from simple_tls.compression import UnsupportedCompression
@@ -63,7 +62,7 @@ from simple_tls.tls.constants import (
     Compression,
     ECPointFormat,
     HandshakeType,
-    KeyUpdateMessageType,
+    KeyUpdateRequest,
     NamedGroup,
     PSKKeyExchangeMode,
     SignatureScheme,
@@ -288,11 +287,11 @@ class TLSHandshake:
             if configuration.alpn_protocols is not None
             else ()
         )
-        self._alps: dict[bytes, bytes] = {}
+        self._alps_dict: dict[bytes, bytes] = {}
         if configuration.alps is not None:
             for protocol, settings in configuration.alps.items():
                 if protocol in self._alpn_protocols:
-                    self._alps[protocol] = settings
+                    self._alps_dict[protocol] = settings
 
         # Connection, session & handshake state
         self._state: State
@@ -306,21 +305,30 @@ class TLSHandshake:
         self._extended_master_secret: bool = False
         self._encrypt_then_mac: bool = False
         self._secure_renegotiation: bool = False
+        self._ech_status: ECHStatus = ECHStatus.NONE
+
         self._alpn_protocol: bytes | None = None
         self._npn_protocol: bytes | None = None
-        self._ech_status: ECHStatus = ECHStatus.NONE
+        self._has_alps: bool = False
+        self._local_alps: bytes = b""
+        self._peer_alps: bytes = b""
+
+        self._in_early_data: bool = False
+        self._max_early_data: int = 0
+        self._skip_early_data: bool = False
+        self._can_early_write: bool = False
+        self._can_early_read: bool = False
+        self._early_data_offered: bool = False
+        self._early_data_status: EarlyDataStatus = EarlyDataStatus.NONE
 
         self._session: TLSSession | None = None
         self._session_established: bool = False
         self._session_reused: bool = False
         self._session_id: bytes = b""
 
-        self._in_early_data: bool = False
-        self._skip_early_data: bool = False
-        self._can_early_write: bool = False
-        self._can_early_read: bool = False
-        self._early_data_offered: bool = False
-        self._early_data_status: EarlyDataStatus = EarlyDataStatus.NONE
+        self._peer_cert_chain: tuple[x509.Certificate, ...] | None = None
+        self._verifed_cert_chain: tuple[x509.Certificate, ...] | None = None
+        self._peer_ocsp: bytes | None = None
 
         # Buffers, transcript & cryptographic keys
         self._incoming_data: bytearray = bytearray()
@@ -330,6 +338,7 @@ class TLSHandshake:
         self._server_random: bytes = b""
         self._write_traffic: TrafficContext | None = None
         self._read_traffic: TrafficContext | None = None
+        self._secret: bytes | None = None
         self._enc_secret: dict[Epoch, bytes] = {}
         self._dec_secret: dict[Epoch, bytes] = {}
         self._transcript: Transcript = Transcript()
@@ -408,8 +417,7 @@ class TLSHandshake:
     @property
     def max_early_data(self) -> int:
         if self._in_early_data:
-            assert self._session is not None
-            return self._session.ticket_max_early_data
+            return self._max_early_data
         return 0
 
     @property
@@ -440,9 +448,6 @@ class TLSHandshake:
 
     @property
     def alpn_protocol(self) -> bytes | None:
-        if self._in_early_data:
-            assert self._session is not None
-            return self._session.early_alpn
         return self._alpn_protocol
 
     @property
@@ -451,8 +456,8 @@ class TLSHandshake:
 
     @property
     def peer_application_settings(self) -> bytes | None:
-        if self._session is not None and self._session.has_alps:
-            return self._session.peer_alps
+        if self._has_alps:
+            return self._peer_alps
         return None
 
     @property
@@ -461,24 +466,17 @@ class TLSHandshake:
 
     @property
     def peer_certificate(self) -> x509.Certificate | None:
-        session = self._session
-        if session is not None:
-            return session.peer_cert
+        if self._peer_cert_chain:
+            return self._peer_cert_chain[0]
         return None
 
-    def get_peer_cert_chain(self) -> list[x509.Certificate]:
-        session = self._session
-        if session is not None and session.peer_cert is not None:
-            assert session.peer_chain is not None
-            return [session.peer_cert, *session.peer_chain]
-        return []
+    @property
+    def peer_cert_chain(self) -> tuple[x509.Certificate, ...] | None:
+        return self._peer_cert_chain
 
-    def get_verified_chain(self) -> list[x509.Certificate]:
-        session = self._session
-        if session is not None and session.verified_peer_cert is not None:
-            assert session.verified_peer_chain is not None
-            return [session.verified_peer_cert, *session.verified_peer_chain]
-        return []
+    @property
+    def verified_cert_chain(self) -> tuple[x509.Certificate, ...] | None:
+        return self._verifed_cert_chain
 
     def do_handshake(self) -> Status:
         if self._error:
@@ -581,57 +579,55 @@ class TLSHandshake:
         # print(f"TLS {self.state} -> {state}")
         self._state = state
 
-    def _derive_secret(
-        self,
-        premaster_secret: bytes,
-        label: bytes,
-        transcript: Transcript | None = None,
-    ) -> bytes:
+    def _derive_finished_verify_data(self, label: bytes) -> bytes:
+        assert self._version is not None
+        assert self._cipher_suite is not None
+        assert self._secret is not None
+
+        if self._version == TLSVersion.TLSv1_2:
+            prf_hash = cast(int, self._cipher_suite.prf_hash)
+            algorithm = get_algorithm(prf_hash)
+        else:
+            prf_hash = None
+            algorithm = None
+
+        seed = self._transcript.digest(prf_hash)
+
+        return prf(
+            secret=self._secret,
+            label=label,
+            seed=seed,
+            length=12,
+            algorithm=algorithm,
+        )
+
+    def _derive_secret(self, premaster_secret: bytes) -> bytes:
         assert self._version is not None
         assert self._cipher_suite is not None
 
-        if self._version == TLSVersion.TLSv1_2:
-            hash_algorithm = cast(int, self._cipher_suite.prf_hash)
-            algorithm = get_algorithm(hash_algorithm)
+        version = self._version
+        cipher_suite = self._cipher_suite
+        extended_master_secret = self._extended_master_secret
+
+        if version == TLSVersion.TLSv1_2:
+            prf_hash = cipher_suite.prf_hash
+            algorithm = get_algorithm(prf_hash)
         else:
-            hash_algorithm = None
+            prf_hash = None
             algorithm = None
 
-        if transcript is None:
-            seed = self._client_random + self._server_random
+        if extended_master_secret:
+            label = b"extended master secret"
+            seed = self._transcript.digest(prf_hash)
         else:
-            seed = transcript.digest(hash_algorithm)
+            label = b"master secret"
+            seed = self._client_random + self._server_random
 
         return prf(
             secret=premaster_secret,
             label=label,
             seed=seed,
             length=48,
-            algorithm=algorithm,
-        )
-
-    def _derive_finished_verify_data(
-        self,
-        secret: bytes,
-        label: bytes,
-    ) -> bytes:
-        assert self._version is not None
-        assert self._cipher_suite is not None
-
-        if self._version == TLSVersion.TLSv1_2:
-            hash_algorithm = cast(int, self._cipher_suite.prf_hash)
-            algorithm = get_algorithm(hash_algorithm)
-        else:
-            hash_algorithm = None
-            algorithm = None
-
-        seed = self._transcript.digest(hash_algorithm)
-
-        return prf(
-            secret=secret,
-            label=label,
-            seed=seed,
-            length=12,
             algorithm=algorithm,
         )
 
@@ -642,12 +638,6 @@ class TLSHandshake:
         version = self._version
         cipher_suite = self._cipher_suite
         encrypt_then_mac = self._encrypt_then_mac
-        seed = self._server_random + self._client_random
-
-        if version == TLSVersion.TLSv1_2:
-            algorithm = get_algorithm(cipher_suite.prf_hash)
-        else:
-            algorithm = None
 
         key_len, iv_len = get_key_iv_lens(cipher_suite)
         if cipher_suite.aead:
@@ -658,6 +648,11 @@ class TLSHandshake:
             digest_algorithm = get_algorithm(cipher_suite.digest)
             mac_len = digest_algorithm.digest_size
 
+        if version == TLSVersion.TLSv1_2:
+            algorithm = get_algorithm(cipher_suite.prf_hash)
+        else:
+            algorithm = None
+
         # Parse Keys (STRICT PROTOCOL ORDER: Client first, then Server)
         # RFC 5246 Section 6.3
         # client_write_MAC_key, server_write_MAC_key, client_write_key...
@@ -665,7 +660,7 @@ class TLSHandshake:
         key_block = prf(
             secret=secret,
             label=b"key expansion",
-            seed=seed,
+            seed=self._server_random + self._client_random,
             length=out_len,
             algorithm=algorithm,
         )
@@ -687,6 +682,7 @@ class TLSHandshake:
             read_mac, read_key, read_iv = sv_mac, sv_key, sv_iv
             write_mac, write_key, write_iv = cl_mac, cl_key, cl_iv
 
+        self._secret = secret
         self._read_traffic = TrafficContext(
             version=version,
             cipher_suite=cipher_suite,
@@ -779,8 +775,8 @@ class TLSHandshake:
         if self._version < TLSVersion.TLSv1_3:
             raise ValueError("key update is only support for TLSv1.3")
         if message_type not in (
-            KeyUpdateMessageType.UPDATE_NOT_REQUESTED,
-            KeyUpdateMessageType.UPDATE_REQUESTED,
+            KeyUpdateRequest.UPDATE_NOT_REQUESTED,
+            KeyUpdateRequest.UPDATE_REQUESTED,
         ):
             raise ValueError(f"unsupported message_type '{message_type}'")
 
@@ -794,27 +790,18 @@ class TLSHandshake:
         self._in_early_data = False
         self.close_early_data()
 
-    def _get_new_session(self) -> TLSSession:
-        assert self._version is not None
-
-        return TLSSession(
-            is_server=self.is_server,
-            version=self._version,
-            not_resumable=True,
-        )
-
     @staticmethod
     def _create_certificate(credential: Credential | None) -> Certificate:
-        if credential is not None:
-            certificates = [
-                certificate.public_bytes(Encoding.DER)
-                for certificate in (
-                    credential.certificate,
-                    *credential.certificate_chain,
-                )
-            ]
-        else:
-            certificates = []
+        if credential is None:
+            return Certificate(certificates=[])
+
+        certificates = [
+            certificate.public_bytes(Encoding.DER)
+            for certificate in (
+                credential.certificate,
+                *credential.certificate_chain,
+            )
+        ]
         return Certificate(certificates)
 
     @staticmethod
@@ -823,32 +810,23 @@ class TLSHandshake:
         context: bytes = b"",
         compression: int | None = None,
     ) -> CompressedCertificate | CertificateTLS13:
-        if credential is not None:
-            cert_entries = [
-                CertificateEntry(
-                    certificate=certificate.public_bytes(Encoding.DER),
-                    extensions=Extensions(),
-                )
-                for certificate in (
-                    credential.certificate,
-                    *credential.certificate_chain,
-                )
-            ]
-        else:
-            cert_entries = []
+        if credential is None:
+            return CertificateTLS13(context, certificate_entries=[])
 
+        cert_entries = [
+            CertificateEntry(
+                certificate=certificate.public_bytes(Encoding.DER),
+                extensions=Extensions(),
+            )
+            for certificate in (
+                credential.certificate,
+                *credential.certificate_chain,
+            )
+        ]
         certificate = CertificateTLS13(context, cert_entries)
-        if cert_entries and compression is not None:
-            try:
-                return CompressedCertificate.from_certificate(
-                    compression, certificate
-                )
-            except UnsupportedCompression:
-                raise AlertInternalError(
-                    "unsupported compression algorithm is selected"
-                ) from None
-
-        return certificate
+        if compression is None:
+            return certificate
+        return CompressedCertificate.from_certificate(compression, certificate)
 
     @staticmethod
     def _get_pubkey_cert_type(public_key: BasePublicKey) -> int:
@@ -883,16 +861,16 @@ class TLSHandshake:
         assert version <= TLSVersion.TLSv1_2
 
         if public_key_oid in (
-            PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5,
-            PublicKeyAlgorithmOID.EC_PUBLIC_KEY,
-            PublicKeyAlgorithmOID.DSA,
+            x509.PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5,
+            x509.PublicKeyAlgorithmOID.EC_PUBLIC_KEY,
+            x509.PublicKeyAlgorithmOID.DSA,
         ):
             return True
 
         if version == TLSVersion.TLSv1_2 and public_key_oid in (
-            PublicKeyAlgorithmOID.ED25519,
-            PublicKeyAlgorithmOID.ED448,
-            PublicKeyAlgorithmOID.RSASSA_PSS,
+            x509.PublicKeyAlgorithmOID.ED25519,
+            x509.PublicKeyAlgorithmOID.ED448,
+            x509.PublicKeyAlgorithmOID.RSASSA_PSS,
         ):
             return True
 
@@ -911,7 +889,7 @@ class TLSHandshake:
 
         sigschemes: tuple[SignatureScheme, ...] = ()
 
-        if public_key_oid == PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
+        if public_key_oid == x509.PublicKeyAlgorithmOID.RSAES_PKCS1_v1_5:
             # RFC 8446
             # RSA signatures MUST use an RSASSA-PSS algorithm, regardless
             # of whether RSASSA-PKCS1-v1_5 algorithms appear in
@@ -920,13 +898,13 @@ class TLSHandshake:
             if version == TLSVersion.TLSv1_2:
                 sigschemes += RSA_PKCS1_SIGNATURE_SCHEMES
 
-        elif public_key_oid == PublicKeyAlgorithmOID.RSASSA_PSS:
+        elif public_key_oid == x509.PublicKeyAlgorithmOID.RSASSA_PSS:
             sigschemes = RSA_PSS_PSS_SIGNATURE_SCHEMES
 
-        elif public_key_oid == PublicKeyAlgorithmOID.DSA:
+        elif public_key_oid == x509.PublicKeyAlgorithmOID.DSA:
             sigschemes = DSA_SIGNATURE_SCHEMES
 
-        elif public_key_oid == PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
+        elif public_key_oid == x509.PublicKeyAlgorithmOID.EC_PUBLIC_KEY:
             if version >= TLSVersion.TLSv1_3:
                 assert isinstance(public_key, ECPublicKey)
                 group = public_key.group
@@ -939,10 +917,10 @@ class TLSHandshake:
             else:
                 sigschemes = ECDSA_SIGNATURE_SCHEMES
 
-        elif public_key_oid == PublicKeyAlgorithmOID.ED25519:
+        elif public_key_oid == x509.PublicKeyAlgorithmOID.ED25519:
             sigschemes = (SignatureScheme.ED25519,)
 
-        elif public_key_oid == PublicKeyAlgorithmOID.ED448:
+        elif public_key_oid == x509.PublicKeyAlgorithmOID.ED448:
             sigschemes = (SignatureScheme.ED448,)
 
         return [s for s in supported_sigschemes if s in sigschemes]
@@ -966,13 +944,8 @@ class TLSHandshake:
             raise AlertIllegalParameter("received wrong signature algorithm")
         return SignatureScheme(signature_scheme_id)
 
-    def _verify_x509(
-        self,
-        session: TLSSession,
-        hostname: bytes | None = None,
-    ) -> None:
-        assert session.peer_cert is not None
-        assert session.peer_chain is not None
+    def _verify_x509(self, hostname: bytes | None = None) -> None:
+        assert self._peer_cert_chain
 
         configuration = self._configuration
 
@@ -982,26 +955,26 @@ class TLSHandshake:
         ee_policy = ExtensionPolicy.defaults_ee()
         ca_policy = ExtensionPolicy.defaults_ca()
 
-        if not self.is_server:
-            purpose = ExtendedKeyUsageOID.SERVER_AUTH
-            if configuration.check_server_name and hostname:
-                san_validator = SANValidator(hostname)
-                ee_policy = ee_policy.require_present(
-                    san_validator.oid, san_validator
-                )
+        if self.is_server:
+            purpose = x509.OID_CLIENT_AUTH
         else:
-            purpose = ExtendedKeyUsageOID.CLIENT_AUTH
+            purpose = x509.OID_SERVER_AUTH
 
-        eku_validator = EKUValidator(purpose)
-        ee_policy = ee_policy.require_present(eku_validator.oid, eku_validator)
+            if configuration.check_server_name and hostname:
+                san = SANValidator(hostname)
+                ee_policy = ee_policy.require_present(san.oid, san)
+
+        eku = EKUValidator(purpose)
+        ee_policy = ee_policy.require_present(eku.oid, eku)
 
         verifier = Verifier(
             store=configuration.castore,
             ee_policy=ee_policy,
             ca_policy=ca_policy,
         )
+        certificate, *certificate_chain = self._peer_cert_chain
         try:
-            certs = verifier.verify(session.peer_cert, session.peer_chain)
+            verified = verifier.verify(certificate, certificate_chain)
         except (CertificateExpired, CertificateNotYetValid) as exc:
             raise AlertCertificateExpired(str(exc)) from None
         except UntrustedRoot as exc:
@@ -1009,60 +982,50 @@ class TLSHandshake:
         except VerificationError as exc:
             raise AlertBadCertificate(str(exc)) from None
 
-        session.verified_peer_cert = certs[0]
-        session.verified_peer_chain = tuple(certs[1:])
+        self._verifed_cert_chain = tuple(verified)
 
     def _process_certificate(
         self,
         handshake: Handshake,
-        session: TLSSession,
         allow_anon: bool,
     ) -> Certificate:
         certificate = handshake.parse_as(Certificate)
 
-        cert_chain = certificate.certificates
-        if not cert_chain:
+        if not certificate.certificates:
             if not allow_anon:
                 raise AlertCertificateRequired("certificate is not received")
             return certificate
 
         try:
-            peer_cert = x509.load_der_x509_certificate(cert_chain[0])
-            peer_chain = tuple(
-                x509.load_der_x509_certificate(cert) for cert in cert_chain[1:]
+            peer_certs = tuple(
+                x509.load_der_x509_certificate(cert_bytes)
+                for cert_bytes in certificate.certificates
             )
         except ValueError as exc:
             raise AlertBadCertificate(str(exc)) from exc
 
-        session.peer_cert = peer_cert
-        session.peer_chain = peer_chain
-
+        self._peer_cert_chain = peer_certs
         return certificate
 
     def _process_certificate_tls13(
         self,
         handshake: Handshake,
-        session: TLSSession,
         allow_anon: bool,
-        allow_compression: bool,
     ) -> CompressedCertificate | CertificateTLS13:
-        c_certificate: CompressedCertificate | None = None
-
         if handshake.handshake_type == HandshakeType.COMPRESSED_CERTIFICATE:
-            if not allow_compression:
+            if not self._certificate_compressions:
                 raise AlertUnexpectedMessage(
                     "received unexpected compressed certificate"
                 )
 
-            c_certificate = handshake.parse_as(CompressedCertificate)
-
-            if c_certificate.compression not in self._certificate_compressions:
+            compressed = handshake.parse_as(CompressedCertificate)
+            if compressed.compression not in self._certificate_compressions:
                 raise AlertIllegalParameter(
                     "received invalid compression algorithm"
                 )
 
             try:
-                certificate = c_certificate.to_certificate()
+                certificate = compressed.to_certificate()
             except ValueError as exc:
                 raise AlertBadCertificate(str(exc)) from exc
             except UnsupportedCompression:
@@ -1070,6 +1033,7 @@ class TLSHandshake:
                     "unsupported compression algorithm is selected"
                 ) from None
         else:
+            compressed = None
             certificate = handshake.parse_as(CertificateTLS13)
 
         cert_entries = certificate.certificate_entries
@@ -1078,18 +1042,16 @@ class TLSHandshake:
                 raise AlertCertificateRequired("certificate is not received")
             return certificate
 
-        cert_entry = cert_entries[0]
         try:
-            peer_cert = x509.load_der_x509_certificate(cert_entry.certificate)
-            peer_chain = tuple(
+            peer_certs = tuple(
                 x509.load_der_x509_certificate(cert_entry.certificate)
-                for cert_entry in cert_entries[1:]
+                for cert_entry in cert_entries
             )
         except ValueError as exc:
             raise AlertBadCertificate(str(exc)) from exc
 
         # Process extensions of first cert_entires
-        extensions = cert_entry.extensions
+        extensions = cert_entries[0].extensions
 
         cert_status = extensions.get(StatusRequestCertExtension)
         if cert_status is not None:
@@ -1097,28 +1059,24 @@ class TLSHandshake:
         else:
             ocsp_response = None
 
-        session.peer_cert = peer_cert
-        session.peer_chain = peer_chain
-        session.ocsp_response = ocsp_response
+        self._peer_cert_chain = peer_certs
+        self._peer_ocsp = ocsp_response
 
-        return c_certificate or certificate
+        return compressed or certificate
 
     def _process_certificate_verify(
         self,
-        session: TLSSession,
         cert_verify: CertificateVerify | CertificateVerifyTLS12,
         supported_sigschemes: Sequence[SignatureScheme],
     ) -> None:
         assert self._version is not None
-        assert session.peer_cert is not None
+        assert self._peer_cert_chain
 
         if not cert_verify.signature:
-            raise AlertIllegalParameter(
-                "received certificate verify message with empty signature"
-            )
+            raise AlertIllegalParameter("received empty signature")
 
         version = self._version
-        peer_cert = session.peer_cert
+        peer_cert = self._peer_cert_chain[0]
         try:
             peer_public_key = load_certificate_public_key(peer_cert)
         except (ValueError, TypeError) as exc:
@@ -1135,15 +1093,16 @@ class TLSHandshake:
                 supported_sigschemes=supported_sigschemes,
             )
         else:
+            sigscheme = None
             self._verify_pubkey_oid(
                 version,
                 peer_public_key_oid,
                 AlertIllegalParameter("received wrong certificate type"),
             )
-            sigscheme = None
 
         if version >= TLSVersion.TLSv1_3:
             assert self._key_schedule is not None
+
             data = self._key_schedule.certificate_verify_data(
                 context=(
                     TLS13_CLIENT_CONTEXT_STRING

@@ -277,7 +277,7 @@ class PSKKeyExchangeMode(TLSEnum):
     PSK_DHE_KE = 1
 
 
-class KeyUpdateMessageType(TLSEnum):
+class KeyUpdateRequest(TLSEnum):
     """
     See RFC 8446.
     """

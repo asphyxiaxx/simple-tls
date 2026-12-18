@@ -35,7 +35,7 @@ from simple_tls.tls.constants import (
     AlertLevel,
     CipherSuite,
     ContentType,
-    KeyUpdateMessageType,
+    KeyUpdateRequest,
     NamedGroup,
     TLSVersion,
 )
@@ -64,6 +64,7 @@ from simple_tls.tls.handshake_server import (
     TLSHandshakeServer,
 )
 from simple_tls.tls.messages import HandshakeMessage
+from simple_tls.tls.session import TLSSession
 from simple_tls.tls.utils import (
     Buffer,
     WritableBuffer,
@@ -165,6 +166,10 @@ class TLSConnection:
     @property
     def ech_server_name(self) -> bytes | None:
         return self._handshake.ech_server_name
+
+    @property
+    def session(self) -> TLSSession | None:
+        return self._handshake.session
 
     @property
     def session_reused(self) -> bool:
@@ -395,9 +400,9 @@ class TLSConnection:
 
     def update_key(self, request_receiver_update: bool = False) -> None:
         if request_receiver_update:
-            message_type = KeyUpdateMessageType.UPDATE_REQUESTED
+            message_type = KeyUpdateRequest.UPDATE_REQUESTED
         else:
-            message_type = KeyUpdateMessageType.UPDATE_NOT_REQUESTED
+            message_type = KeyUpdateRequest.UPDATE_NOT_REQUESTED
 
         self._handshake.send_key_update(message_type)
 
@@ -416,10 +421,14 @@ class TLSConnection:
         return self._handshake.peer_certificate
 
     def get_peer_cert_chain(self) -> list[x509.Certificate]:
-        return self._handshake.get_peer_cert_chain()
+        if self._handshake.peer_cert_chain is not None:
+            return list(self._handshake.peer_cert_chain)
+        return []
 
-    def get_verified_chain(self) -> list[x509.Certificate]:
-        return self._handshake.get_verified_chain()
+    def get_verified_cert_chain(self) -> list[x509.Certificate]:
+        if self._handshake.verified_cert_chain is not None:
+            return list(self._handshake.verified_cert_chain)
+        return []
 
     # Callbacks
 

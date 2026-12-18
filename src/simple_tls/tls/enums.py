@@ -178,6 +178,7 @@ class ServerState(State):
     PROCESS_CHANGE_CIPHER_SPEC = enum.auto()
     READ_NEXT_PROTO = enum.auto()
     READ_CLIENT_FINISHED = enum.auto()
+    SETUP_SESSION = enum.auto()
     SEND_SESSION_TICKET = enum.auto()
     SEND_CHANGE_CIPHER_SPEC = enum.auto()
     SEND_SERVER_FINISHED = enum.auto()
@@ -196,6 +197,7 @@ class ServerState(State):
     READ_CLIENT_CERTIFICATE_TLS13 = enum.auto()
     READ_CLIENT_CERTIFICATE_VERIFY_TLS13 = enum.auto()
     READ_CLIENT_FINISHED_TLS13 = enum.auto()
+    SETUP_SESSION_TLS13 = enum.auto()
     SEND_NEWSESSION_TICKET_TLS13 = enum.auto()
     # Finish handshake
     FINISHED_SERVER_HANDSHAKE = enum.auto()
