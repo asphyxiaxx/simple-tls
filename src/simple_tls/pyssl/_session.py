@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from simple_tls import tls
+from simple_tls.crypto.utils import int_to_bytes
+
+if TYPE_CHECKING:
+    from ._context import SSLContext
 
 
 class TicketAEAD:
@@ -23,18 +27,19 @@ class TicketAEAD:
 
 
 class SSLSession:
-    def __init__(self, session: tls.TLSSession):
+    def __init__(self, context: SSLContext, session: tls.TLSSession) -> None:
         if not isinstance(session, tls.TLSSession):
-            raise TypeError(
-                f"session must be TLSSession object, not {session}"
-            )
+            raise TypeError("session must be TLSSession object")
 
-        self._session = session
-        self._ticket_lifetime_hint = int(session.timeout.total_seconds())
-        self._session.set_timeout(7200)
+        self._context = context
+        self._session = session.set_timeout(7200)
 
     @property
-    def session(self) -> tls.TLSSession:
+    def context(self) -> SSLContext:
+        return self._context
+
+    @property
+    def raw(self) -> tls.TLSSession:
         return self._session
 
     @property
@@ -44,11 +49,11 @@ class SSLSession:
         ticket (stateless session resumption, as defined in RFC 5077 / TLS 1.3)
         rather than a traditional stateful session ID.
         """
-        return True
+        return bool(self._session.ticket)
 
     @property
     def id(self) -> bytes:
-        return b"\x00"
+        return int_to_bytes(id(self._session))
 
     @property
     def ticket_lifetime_hint(self) -> int:
@@ -56,7 +61,7 @@ class SSLSession:
         The server's suggested lifetime for the session ticket, measured in
         seconds.
         """
-        return self._ticket_lifetime_hint
+        return int(self._session.timeout.total_seconds())
 
     @property
     def time(self) -> int:

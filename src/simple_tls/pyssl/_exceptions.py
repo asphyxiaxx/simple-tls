@@ -1,12 +1,6 @@
-import ssl as _ssl
+from __future__ import annotations
 
-from ._constants import (
-    SSL_ERROR_EOF,
-    SSL_ERROR_SYSCALL,
-    SSL_ERROR_WANT_READ,
-    SSL_ERROR_WANT_WRITE,
-    SSL_ERROR_ZERO_RETURN,
-)
+import ssl as _ssl
 
 socket_error = OSError
 
@@ -15,21 +9,29 @@ class SSLError(_ssl.SSLError):
     pass
 
 
-class SSLWantReadError(_ssl.SSLWantReadError):
-    errno = SSL_ERROR_WANT_READ
+class SSLWantReadError(SSLError, _ssl.SSLWantReadError):
+    pass
 
 
-class SSLWantWriteError(_ssl.SSLWantWriteError):
-    errno = SSL_ERROR_WANT_WRITE
+class SSLWantWriteError(SSLError, _ssl.SSLWantWriteError):
+    pass
 
 
-class SSLEOFError(_ssl.SSLEOFError):
-    errno = SSL_ERROR_EOF
+class SSLEOFError(SSLError, _ssl.SSLEOFError):
+    pass
 
 
-class SSLZeroReturnError(_ssl.SSLZeroReturnError):
-    errno = SSL_ERROR_ZERO_RETURN
+class SSLZeroReturnError(SSLError, _ssl.SSLZeroReturnError):
+    pass
 
 
-class SSLSyscallError(_ssl.SSLSyscallError):
-    errno = SSL_ERROR_SYSCALL
+class SSLSyscallError(SSLError, _ssl.SSLSyscallError):
+    pass
+
+
+class SSLCertVerificationError(SSLError, _ssl.SSLCertVerificationError):
+    pass
+
+
+class SSLECHRejectedError(SSLError):
+    retry_config: bytes = b""

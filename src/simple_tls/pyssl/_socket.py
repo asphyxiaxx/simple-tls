@@ -2,54 +2,35 @@ from __future__ import annotations
 
 import errno
 import ssl as _ssl
-from collections.abc import Callable
 from socket import SO_TYPE, SOCK_STREAM, SOL_SOCKET, socket
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
-from cryptography.hazmat.primitives import serialization
-
-from simple_tls import tls
-from simple_tls.crypto.utils import bytes_to_str, str_to_bytes
-
-from ._constants import ECHStatus, Options
-from ._exceptions import (
-    SSLEOFError,
-    SSLError,
-    SSLWantReadError,
-    SSLWantWriteError,
-    SSLZeroReturnError,
-)
-from ._session import SSLSession
+from ._constants import CHANNEL_BINDING_TYPES, ECHStatus
+from ._exceptions import SSLEOFError, SSLError
 from ._utils import (
-    ECHConfigListType,
     PeerCertRetDictType,
+    PeerCertRetType,
     ReadableBuffer,
-    SrvnmeCbType,
-    SSLConnection,
     WritableBuffer,
-    get_cipher_tuple,
-    get_version_name,
-    load_ech_config_list,
-    map_ech_status,
-    parse_certificate,
-    serialize_ech_configs,
+    check_sslobject_params,
 )
 
 if TYPE_CHECKING:
     from socket import _Address, _RetAddress
 
+    from ._connection import SSLConnection
     from ._context import SSLContext
+    from ._session import SSLSession
 
 
 class SSLSocket(_ssl.SSLSocket):
     _context: SSLContext
     _sslobj: SSLConnection | None
     _session: SSLSession | None
+    _ech_config: bytes | None
     _connected: bool
     _closed: bool
     _pending_write: bytearray
-    _sni_callback: SrvnmeCbType | None
-    _peer_ech_configs: list[tls.ECHConfig] | None
     server_side: bool
     server_hostname: str | None
     do_handshake_on_connect: bool
@@ -65,12 +46,20 @@ class SSLSocket(_ssl.SSLSocket):
         server_hostname: str | bytes | None = None,
         context: SSLContext | None = None,
         session: SSLSession | None = None,
-        peer_ech_configs: ECHConfigListType | None = None,
+        ech_config: bytes | None = None,
     ) -> SSLSocket:
-        if context is None:
-            raise ValueError("context not provided")
         if sock.getsockopt(SOL_SOCKET, SO_TYPE) != SOCK_STREAM:
             raise NotImplementedError("only stream sockets are supported")
+        if context is None:
+            raise ValueError("context not provided")
+
+        check_sslobject_params(
+            server_side=server_side,
+            context=context,
+            server_hostname=server_hostname,
+            session=session,
+            ech_config=ech_config,
+        )
 
         sock_timeout = sock.gettimeout()
         kwargs = dict(
@@ -84,48 +73,18 @@ class SSLSocket(_ssl.SSLSocket):
         sock.detach()
 
         # Now SSLSocket is responsible for closing the file descriptor.
-        self._context = context
-        self._session = session
-        self._closed = False
-        self._sslobj = None
-        self._pending_write = bytearray()
-        self._sni_callback = context._sni_callback
-        self._peer_ech_configs = load_ech_config_list(peer_ech_configs)
-        self.server_side = server_side
-        self.server_hostname = bytes_to_str(server_hostname)
-        self.do_handshake_on_connect = do_handshake_on_connect
-        self.suppress_ragged_eofs = suppress_ragged_eofs
-
-        if context.protocol == _ssl.PROTOCOL_TLS_SERVER and not server_side:
-            raise TypeError(
-                "Cannot create a client socket with a PROTOCOL_TLS_SERVER "
-                "context"
-            )
-        if context.protocol == _ssl.PROTOCOL_TLS_CLIENT and server_side:
-            raise TypeError(
-                "Cannot create a server socket with a PROTOCOL_TLS_CLIENT "
-                "context"
-            )
-
-        config_kwargs = context._config_data()
-        if not server_side:
-            config = tls.TLSConfiguration(
-                is_server=server_side,
-                server_name=str_to_bytes(self.server_hostname),
-                peer_ech_configs=self._peer_ech_configs,
-                session=session.session if session is not None else None,
-                **config_kwargs,
-            )
-            new_session_callback = self._new_session_handler
-            client_hello_callback = None
-        else:
-            config = tls.TLSConfiguration(
-                is_server=server_side, **config_kwargs
-            )
-            new_session_callback = None
-            client_hello_callback = self._do_sni_callback
-
         try:
+            self._context = context
+            self._session = session
+            self._ech_config = ech_config
+            self._closed = False
+            self._sslobj = None
+            self._pending_write = bytearray()
+            self.server_side = server_side
+            self.server_hostname = context._encode_hostname(server_hostname)
+            self.do_handshake_on_connect = do_handshake_on_connect
+            self.suppress_ragged_eofs = suppress_ragged_eofs
+
             # See if we are connected
             try:
                 self.getpeername()
@@ -143,7 +102,6 @@ class SSLSocket(_ssl.SSLSocket):
                     # sockets.
                     if e2.errno not in (errno.ENOTCONN, errno.EINVAL):
                         raise
-
                     notconn_pre_handshake_data = b""
 
                 self.setblocking(blocking)
@@ -174,11 +132,15 @@ class SSLSocket(_ssl.SSLSocket):
             self._connected = connected
 
             if connected:
-                self._sslobj = SSLConnection(
-                    configuration=config,
-                    new_session_callback=new_session_callback,
-                    client_hello_callback=client_hello_callback,
+                self._sslobj = self._context._wrap_socket(
+                    sock=self,
+                    server_side=server_side,
+                    server_hostname=self.server_hostname,
+                    owner=self,
+                    session=self._session,
                 )
+                if self._ech_config is not None:
+                    self._sslobj.set_ech_config(self._ech_config)
                 if do_handshake_on_connect:
                     timeout = self.gettimeout()
                     if timeout == 0.0:
@@ -209,10 +171,19 @@ class SSLSocket(_ssl.SSLSocket):
         if self._sslobj is None:
             raise TypeError("set context on closed socket")
         self._context = context
+        self._sslobj.context = context
 
-    @property
-    def session(self) -> SSLSession | None:  # type: ignore[override]
-        return self._session
+    @property  # type: ignore[override]
+    def session(self) -> SSLSession | None:
+        if self._sslobj is not None:
+            return self._sslobj.session
+        return None
+
+    @session.setter
+    def session(self, session: SSLSession | None) -> None:
+        self._session = session
+        if self._sslobj is not None:
+            self._sslobj.session = session
 
     @property
     def session_reused(self) -> bool | None:
@@ -221,10 +192,10 @@ class SSLSocket(_ssl.SSLSocket):
         return None
 
     @property
-    def ech_status(self) -> ECHStatus:
+    def outer_server_hostname(self) -> str | None:
         if self._sslobj is not None:
-            return map_ech_status(self._sslobj.ech_status)
-        return ECHStatus.NONE
+            return self._sslobj.get_ech_status()[2]
+        return None
 
     def dup(self) -> SSLSocket:
         raise NotImplementedError(
@@ -255,8 +226,8 @@ class SSLSocket(_ssl.SSLSocket):
             raise ValueError("Read on closed or unwrapped SSL socket.")
 
         try:
-            return self._drive_tls(self._sslobj.read, len, buffer)
-        except (SSLEOFError, SSLZeroReturnError):
+            return self._sslobj.read(len, buffer)
+        except SSLEOFError:
             if self.suppress_ragged_eofs:
                 if buffer is None:
                     return b""
@@ -271,14 +242,8 @@ class SSLSocket(_ssl.SSLSocket):
         self._checkClosed()
         if self._sslobj is None:
             raise ValueError("Write on closed or unwrapped SSL socket.")
-        return self._drive_tls(self._sslobj.write, data)
 
-    def get_peer_ech_retry_configs(self) -> bytes | None:
-        if self._sslobj is not None:
-            retry_configs = self._sslobj.get_peer_ech_retry_configs()
-            if retry_configs is not None:
-                return serialize_ech_configs(retry_configs)
-        return None
+        return self._sslobj.write(data)
 
     @overload
     def getpeercert(
@@ -289,75 +254,67 @@ class SSLSocket(_ssl.SSLSocket):
     def getpeercert(self, binary_form: Literal[True]) -> bytes | None: ...
 
     @overload
-    def getpeercert(
-        self, binary_form: bool
-    ) -> PeerCertRetDictType | bytes | None: ...
+    def getpeercert(self, binary_form: bool) -> PeerCertRetType: ...
 
-    def getpeercert(
-        self, binary_form: bool = False
-    ) -> PeerCertRetDictType | bytes | None:
+    def getpeercert(self, binary_form: bool = False) -> PeerCertRetType:
         self._checkClosed()
         self._check_connected()
 
-        if self._sslobj is None:
-            return None
-
-        chain = self._sslobj.get_verified_chain()
-        if chain:
-            peercert = chain[0]
-            if binary_form:
-                return peercert.public_bytes(serialization.Encoding.DER)
-            return parse_certificate(peercert)
+        if self._sslobj is not None:
+            return self._sslobj.getpeercert(binary_form)
         return None
 
     def get_verified_chain(self) -> list[bytes]:
-        if self._sslobj is None:
-            return []
-        chain = self._sslobj.get_verified_chain()
-        return [c.public_bytes(serialization.Encoding.DER) for c in chain]
+        if self._sslobj is not None:
+            chain = self._sslobj.get_verified_chain()
+            if chain is not None:
+                return chain
+        return []
 
     def get_unverified_chain(self) -> list[bytes]:
-        if self._sslobj is None:
-            return []
-        chain = self._sslobj.get_peer_cert_chain()
-        return [c.public_bytes(serialization.Encoding.DER) for c in chain]
+        if self._sslobj is not None:
+            chain = self._sslobj.get_unverified_chain()
+            if chain is not None:
+                return chain
+        return []
+
+    def set_ech_config(self, ech_config: ReadableBuffer) -> None:
+        self._ech_config = bytes(ech_config)
+        if self._sslobj is not None:
+            self._sslobj.set_ech_config(self._ech_config)
+
+    def get_ech_retry_config(self) -> bytes | None:
+        if self._sslobj is not None:
+            return self._sslobj.get_ech_retry_config()
+        return None
+
+    def get_ech_status(self) -> ECHStatus | None:
+        if self._sslobj is not None:
+            return self._sslobj.get_ech_status()[0]
+        return None
 
     def selected_npn_protocol(self) -> str | None:
         self._checkClosed()
         if self._sslobj is not None:
-            return bytes_to_str(self._sslobj.npn_negotiated)
+            return self._sslobj.selected_npn_protocol()
         return None
 
     def selected_alpn_protocol(self) -> str | None:
         self._checkClosed()
         if self._sslobj is not None:
-            return bytes_to_str(self._sslobj.alpn_negotiated)
+            return self._sslobj.selected_alpn_protocol()
         return None
 
     def cipher(self) -> tuple[str, str, int] | None:
         self._checkClosed()
-
         if self._sslobj is not None:
-            cipher_suite = self._sslobj.cipher_suite
-            if cipher_suite is not None:
-                cipher = get_cipher_tuple(cipher_suite)
-                assert cipher is not None
-                return cipher
+            return self._sslobj.cipher()
         return None
 
     def shared_ciphers(self) -> list[tuple[str, str, int]] | None:
         self._checkClosed()
-
         if self._sslobj is not None:
-            cipher_suites = self._sslobj.get_peer_ciphers()
-            if cipher_suites is not None:
-                ciphers = []
-                for cipher_suite in cipher_suites:
-                    cipher = get_cipher_tuple(cipher_suite)
-                    if cipher is None:
-                        continue
-                    ciphers.append(cipher)
-                return ciphers
+            return self._sslobj.shared_ciphers()
         return None
 
     def compression(self) -> None:
@@ -415,7 +372,10 @@ class SSLSocket(_ssl.SSLSocket):
             return socket.recv(self, buflen, flags)
 
     def recv_into(
-        self, buffer: WritableBuffer, nbytes: int | None = None, flags: int = 0
+        self,
+        buffer: WritableBuffer,
+        nbytes: int | None = None,
+        flags: int = 0,
     ) -> int:
         self._checkClosed()
 
@@ -434,7 +394,7 @@ class SSLSocket(_ssl.SSLSocket):
                     f"non-zero flags not allowed in calls to "
                     f"recv_into() on {self.__class__}"
                 )
-            return self.read(nbytes, buffer)  # type: ignore
+            return cast(int, self.read(nbytes, buffer))
         else:
             return socket.recv_into(self, buffer, nbytes, flags)
 
@@ -447,7 +407,6 @@ class SSLSocket(_ssl.SSLSocket):
     def unwrap(self) -> socket:
         if self._sslobj is not None:
             self._sslobj.shutdown()
-            self._tls_send()
             self._sslobj = None
             return self
         else:
@@ -463,11 +422,12 @@ class SSLSocket(_ssl.SSLSocket):
         self._check_connected()
         if self._sslobj is None:
             raise ValueError("No SSL wrapper around " + str(self))
+
         timeout = self.gettimeout()
         try:
             if timeout == 0.0 and block:
                 self.settimeout(None)
-            self._drive_tls(self._sslobj.do_handshake)
+            self._sslobj.do_handshake()
         finally:
             self.settimeout(timeout)
 
@@ -495,19 +455,16 @@ class SSLSocket(_ssl.SSLSocket):
         if self._connected or self._sslobj is not None:
             raise ValueError("attempt to connect already-connected SSLSocket!")
 
-        config = tls.TLSConfiguration(
-            is_server=False,
-            server_name=str_to_bytes(self.server_hostname),
-            peer_ech_configs=self._peer_ech_configs,
-            session=self.session.session if self.session is not None else None,
-            **self._context._config_data(),
+        self._sslobj = self._context._wrap_socket(
+            sock=self,
+            server_side=False,
+            server_hostname=self.server_hostname,
+            owner=self,
+            session=self._session,
         )
-        self._sslobj = SSLConnection(
-            configuration=config,
-            new_session_callback=self._new_session_handler,
-        )
-
         try:
+            if self._ech_config is not None:
+                self._sslobj.set_ech_config(self._ech_config)
             if connect_ex:
                 rc = socket.connect_ex(self, addr)
             else:
@@ -554,104 +511,13 @@ class SSLSocket(_ssl.SSLSocket):
         return newsock, addr
 
     def get_channel_binding(self, cb_type: str = "tls-unique") -> bytes | None:
-        raise NotImplementedError
+        if self._sslobj is not None:
+            return self._sslobj.get_channel_binding(cb_type)
+        if cb_type not in CHANNEL_BINDING_TYPES:
+            raise ValueError(f"{cb_type} channel binding type not implemented")
+        return None
 
     def version(self) -> str | None:
         if self._sslobj is not None:
-            version = self._sslobj.protocol_version
-            if version is not None:
-                return get_version_name(version)
+            return self._sslobj.version()
         return None
-
-    def _new_session_handler(self, session: tls.TLSSession) -> None:
-        if not (self.context.options & Options.OP_NO_TICKET):
-            self._session = SSLSession(session)
-
-    def _do_sni_callback(
-        self, info: tls.ClientHelloInfo, context: tls.HandshakeContext
-    ) -> None:
-        if self._sni_callback is None:
-            return
-
-        sni = bytes_to_str(info.server_name)
-        alert_description = self._sni_callback(self, sni, self.context)
-        config = self.context._config_data()
-        context.alert_description = alert_description
-        context.credential = config.get("credential", None)
-        context.verify_mode = config.get("verify_mode", context.verify_mode)
-
-    def _drive_tls(self, func: Callable, *args: Any) -> Any:
-        """
-        Drive a TLS operation safely in non-blocking mode.
-        """
-        if self._pending_write:
-            self._tls_send()
-
-        assert not self._pending_write
-
-        while True:
-            try:
-                result = func(*args)
-                break
-            except tls.TLSWantReadError:
-                self._tls_send()
-                self._tls_recv()
-            except tls.TLSEOFError:
-                raise SSLEOFError from None
-            except tls.TLSZeroReturnError:
-                raise SSLZeroReturnError from None
-            except tls.TLSError as exc:
-                self._tls_send()
-                raise SSLError(exc) from exc
-
-        self._tls_send()
-
-        return result
-
-    def _tls_send(self) -> None:
-        """
-        Flush pending TLS ciphertext to the underlying socket.
-        Correctly handles partial writes.
-        """
-        sslobj = cast(SSLConnection, self._sslobj)
-
-        # Flush previously unsent ciphertext
-        while self._pending_write:
-            try:
-                sent = socket.send(self, self._pending_write)
-            except BlockingIOError:
-                raise SSLWantWriteError from None
-            if sent == 0:
-                raise SSLEOFError("socket closed during TLS write")
-            del self._pending_write[:sent]
-
-        # Drain new ciphertext from TLS BIO
-        while True:
-            data = sslobj.bio_read(65535)
-            if not data:
-                break
-
-            total_sent = 0
-            while total_sent < len(data):
-                try:
-                    sent = socket.send(self, data[total_sent:])
-                except BlockingIOError:
-                    self._pending_write.extend(data[total_sent:])
-                    raise SSLWantWriteError() from None
-                if sent == 0:
-                    raise SSLEOFError("socket closed during TLS write")
-                total_sent += sent
-
-    def _tls_recv(self) -> None:
-        """
-        Read raw TLS ciphertext from socket and feed it into SSL BIO.
-        """
-        sslobj = cast(SSLConnection, self._sslobj)
-
-        try:
-            data = socket.recv(self, 65535)
-        except BlockingIOError:
-            raise SSLWantReadError() from None
-        if not data:
-            raise SSLEOFError("connection closed")
-        sslobj.bio_write(data)
