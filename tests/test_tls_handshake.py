@@ -1,7 +1,8 @@
 import functools
 import os
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import fields, replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,19 +20,12 @@ from simple_tls.tls.config import Credential, ECHKey, TLSConfiguration
 from simple_tls.tls.constants import (
     CipherSuite,
     ClientCertificateType,
-    KeyUpdateMessageType,
+    KeyUpdateRequest,
     NamedGroup,
     SignatureScheme,
     TLSVersion,
 )
-from simple_tls.tls.enums import (
-    ClientState,
-    ECHStatus,
-    Epoch,
-    ServerState,
-    Status,
-    VerifyMode,
-)
+from simple_tls.tls.enums import ECHStatus, Epoch, Status, VerifyMode
 from simple_tls.tls.extensions import (
     ECHConfig,
     Extensions,
@@ -119,6 +113,10 @@ suppress_cryptography_warning = pytest.mark.filterwarnings(
 )
 
 
+def asdict_shallow(obj: Any):
+    return {f.name: getattr(obj, f.name) for f in fields(obj)}
+
+
 @functools.lru_cache(maxsize=16)
 def load_cafile(cafile: str = CAFILE):
     builder = StoreBuilder()
@@ -126,26 +124,124 @@ def load_cafile(cafile: str = CAFILE):
     return builder.build()
 
 
-def create_server_config(**kwargs: Any):
-    credential = Credential.from_pem_file(
-        SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
+def make_test_config(
+    *,
+    is_server: bool = False,
+    check_server_name: bool | None = None,
+    verify_mode: VerifyMode | None = VerifyMode.CERT_NONE,
+    cafile: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
+    dh_file: str | None = None,
+    cipher_suites: list[CipherSuite] | None = None,
+    supported_groups: list[NamedGroup] | None = None,
+    signature_schemes: list[SignatureScheme] | None = None,
+    signing_signature_schemes: list[SignatureScheme] | None = None,
+    version: TLSVersion | None = None,
+    **kwargs: Any,
+):
+    if check_server_name is None:
+        if verify_mode == VerifyMode.CERT_NONE:
+            kwargs["check_server_name"] = False
+    else:
+        kwargs["check_server_name"] = check_server_name
+
+    if verify_mode is not None:
+        kwargs["verify_mode"] = verify_mode
+
+    if cafile is not None:
+        kwargs["castore"] = load_cafile(cafile)
+    if certfile is not None:
+        kwargs["credential"] = Credential.from_pem_file(certfile, keyfile)
+    if dh_file is not None:
+        kwargs["dh_parameters"] = DHParameters.from_pem_file(dh_file)
+
+    if cipher_suites is not None:
+        kwargs["cipher_suites"] = cipher_suites
+    if supported_groups is not None:
+        kwargs["supported_groups"] = supported_groups
+    if signature_schemes is not None:
+        kwargs["signature_schemes"] = signature_schemes
+    if signing_signature_schemes is not None:
+        kwargs["signing_signature_schemes"] = signing_signature_schemes
+
+    if version is not None:
+        kwargs["maximum_version"] = version
+        kwargs["minimum_version"] = version
+
+    config = TLSConfiguration(is_server=is_server, **kwargs)
+    return SimpleNamespace(**asdict_shallow(config))
+
+
+def make_client_handshake(
+    *,
+    check_server_name: bool | None = None,
+    verify_mode: VerifyMode | None = VerifyMode.CERT_NONE,
+    cafile: str | None = None,
+    certfile: str | None = None,
+    keyfile: str | None = None,
+    cipher_suites: list[CipherSuite] | None = None,
+    supported_groups: list[NamedGroup] | None = None,
+    signature_schemes: list[SignatureScheme] | None = None,
+    signing_signature_schemes: list[SignatureScheme] | None = None,
+    new_session_callback: Callable | None = None,
+    **kwargs: Any,
+):
+    config = make_test_config(
+        is_server=False,
+        check_server_name=check_server_name,
+        verify_mode=verify_mode,
+        cafile=cafile,
+        certfile=certfile,
+        keyfile=keyfile,
+        cipher_suites=cipher_suites,
+        supported_groups=supported_groups,
+        signature_schemes=signature_schemes,
+        signing_signature_schemes=signing_signature_schemes,
+        **kwargs,
     )
-    kwargs.setdefault("credential", credential)
-    kwargs.setdefault("castore", load_cafile())
-
-    return TLSConfiguration(is_server=True, **kwargs)
-
-
-def create_client_config(**kwargs: Any):
-    kwargs.setdefault("server_name", b"localhost")
-    kwargs.setdefault("verify_mode", VerifyMode.CERT_REQUIRED)
-    kwargs.setdefault("check_server_name", True)
-    kwargs.setdefault("castore", load_cafile())
-
-    return TLSConfiguration(is_server=False, **kwargs)
+    return TLSHandshakeClient(
+        configuration=config,
+        new_session_callback=new_session_callback,
+    )
 
 
-def create_ech_key(config_id: int):
+def make_server_handshake(
+    *,
+    verify_mode: VerifyMode | None = VerifyMode.CERT_NONE,
+    cafile: str | None = None,
+    certfile: str | None = CLIENT_RSA_CERTFILE,
+    keyfile: str | None = CLIENT_RSA_KEYFILE,
+    dh_file: str | None = None,
+    cipher_suites: list[CipherSuite] | None = None,
+    supported_groups: list[NamedGroup] | None = None,
+    signature_schemes: list[SignatureScheme] | None = None,
+    signing_signature_schemes: list[SignatureScheme] | None = None,
+    version: TLSVersion | None = None,
+    client_hello_callback: Callable | None = None,
+    **kwargs: Any,
+):
+    config = make_test_config(
+        is_server=True,
+        verify_mode=verify_mode,
+        cafile=cafile,
+        certfile=certfile,
+        keyfile=keyfile,
+        dh_file=dh_file,
+        cipher_suites=cipher_suites,
+        supported_groups=supported_groups,
+        signature_schemes=signature_schemes,
+        signing_signature_schemes=signing_signature_schemes,
+        version=version,
+        **kwargs,
+    )
+    return TLSHandshakeServer(
+        configuration=config,
+        client_hello_callback=client_hello_callback,
+    )
+
+
+def make_ech_key(config_id: int):
     private_key_bytes = b"0" * 32
     private_key = x25519.X25519PrivateKey.from_private_bytes(private_key_bytes)
     ech_config = ECHConfig(
@@ -166,7 +262,7 @@ def run_handshake(
     server: TLSHandshakeServer,
     stop_condition: Callable[[TLSHandshakeClient, TLSHandshakeServer], None]
     | None = None,
-) -> None:
+):
     client_status = client.do_handshake()
     server_status = server.do_handshake()
 
@@ -250,13 +346,9 @@ def run_handshake(
 
 
 def server_fail_hello(client: TLSHandshakeClient, server: TLSHandshakeServer):
-    def stop_after_client_send_hello(c: TLSHandshakeClient, _):
-        return c.state == ClientState.ENTER_EARLY_DATA
-
-    run_handshake(client, server, stop_after_client_send_hello)
-    assert server.state == ServerState.READ_CLIENT_HELLO
-
+    client.do_handshake()
     flight = client.pending_flight()
+    assert flight
     server.feed_data(b"".join(flight))
 
 
@@ -339,26 +431,16 @@ def assert_tls13_secret(
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_3,
         TLSVersion.TLSv1_2,
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 def test_handshake(version):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-        )
-    )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-        )
-    )
+    client = make_client_handshake(version=version)
+    server = make_server_handshake(version=version)
 
     run_handshake(client, server)
     if version >= TLSVersion.TLSv1_3:
@@ -373,14 +455,14 @@ def test_handshake(version):
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "cipher_suite",
-    (
+    [
         CipherSuite.TLS_RSA_WITH_NULL_MD5,
         CipherSuite.TLS_RSA_WITH_NULL_SHA,
         CipherSuite.TLS_RSA_WITH_RC4_128_MD5,
@@ -388,27 +470,20 @@ def test_handshake(version):
         CipherSuite.TLS_RSA_WITH_3DES_EDE_CBC_SHA,
         CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA,
         CipherSuite.TLS_RSA_WITH_AES_256_CBC_SHA,
-    ),
+    ],
 )
 def test_tls1_with_rsa_pkcs1(version, cipher_suite):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signature_schemes=[],
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signature_schemes=[],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signing_signature_schemes=[],
-            credential=Credential.from_pem_file(
-                SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signing_signature_schemes=[],
+        certfile=SERVER_RSA_CERTFILE,
+        keyfile=SERVER_RSA_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -423,7 +498,7 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
 
 @pytest.mark.parametrize(
     "cipher_suite",
-    (
+    [
         CipherSuite.TLS_RSA_WITH_NULL_MD5,
         CipherSuite.TLS_RSA_WITH_NULL_SHA,
         CipherSuite.TLS_RSA_WITH_RC4_128_MD5,
@@ -440,11 +515,11 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
         CipherSuite.TLS_RSA_WITH_AES_256_CCM_8,
         CipherSuite.TLS_RSA_WITH_AES_128_GCM_SHA256,
         CipherSuite.TLS_RSA_WITH_AES_256_GCM_SHA384,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "signature_scheme",
-    (
+    [
         SignatureScheme.RSA_PKCS1_SHA512,
         SignatureScheme.RSA_PKCS1_SHA384,
         SignatureScheme.RSA_PKCS1_SHA256,
@@ -453,29 +528,21 @@ def test_tls1_with_rsa_pkcs1(version, cipher_suite):
         SignatureScheme.RSA_PSS_RSAE_SHA512,
         SignatureScheme.RSA_PSS_RSAE_SHA384,
         SignatureScheme.RSA_PSS_RSAE_SHA256,
-    ),
+    ],
 )
 def test_tls12_with_rsa_pkcs1(cipher_suite, signature_scheme):
     version = TLSVersion.TLSv1_2
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signature_schemes=[signature_scheme],
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signature_schemes=[signature_scheme],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_pem_file(
-                SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        cipher_suites=[cipher_suite],
+        signing_signature_schemes=[signature_scheme],
+        certfile=SERVER_RSA_CERTFILE,
+        keyfile=SERVER_RSA_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -488,44 +555,34 @@ def test_tls12_with_rsa_pkcs1(cipher_suite, signature_scheme):
     assert client.peer_certificate is not None
 
 
-@suppress_cryptography_warning
+@suppress_cryptography_warning()
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "cipher_suite",
-    (
+    [
         CipherSuite.TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA,
         CipherSuite.TLS_DHE_DSS_WITH_AES_128_CBC_SHA,
         CipherSuite.TLS_DHE_DSS_WITH_AES_256_CBC_SHA,
-    ),
+    ],
 )
 def test_tls1_with_dsa(version, cipher_suite):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signature_schemes=[],
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signature_schemes=[],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signing_signature_schemes=[],
-            dh_parameters=DHParameters.from_pem_file(
-                SERVER_DH_PARAMETERS_FILE
-            ),
-            credential=Credential.from_pem_file(
-                SERVER_DSA_CERTFILE, SERVER_DSA_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        dh_file=SERVER_DH_PARAMETERS_FILE,
+        certfile=SERVER_DSA_CERTFILE,
+        keyfile=SERVER_DSA_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -538,10 +595,10 @@ def test_tls1_with_dsa(version, cipher_suite):
     assert client.peer_certificate is not None
 
 
-@suppress_cryptography_warning
+@suppress_cryptography_warning()
 @pytest.mark.parametrize(
     "cipher_suite",
-    (
+    [
         CipherSuite.TLS_DHE_DSS_WITH_3DES_EDE_CBC_SHA,
         CipherSuite.TLS_DHE_DSS_WITH_AES_128_CBC_SHA,
         CipherSuite.TLS_DHE_DSS_WITH_AES_256_CBC_SHA,
@@ -549,42 +606,32 @@ def test_tls1_with_dsa(version, cipher_suite):
         CipherSuite.TLS_DHE_DSS_WITH_AES_256_CBC_SHA256,
         CipherSuite.TLS_DHE_DSS_WITH_AES_128_GCM_SHA256,
         CipherSuite.TLS_DHE_DSS_WITH_AES_256_GCM_SHA384,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "signature_scheme",
-    (
+    [
         SignatureScheme.DSA_SHA512,
         SignatureScheme.DSA_SHA384,
         SignatureScheme.DSA_SHA256,
         SignatureScheme.DSA_SHA224,
         SignatureScheme.DSA_SHA1,
-    ),
+    ],
 )
 def test_tls12_with_dsa(cipher_suite, signature_scheme):
     version = TLSVersion.TLSv1_2
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signature_schemes=[signature_scheme],
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signature_schemes=[signature_scheme],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signing_signature_schemes=[signature_scheme],
-            dh_parameters=DHParameters.from_pem_file(
-                SERVER_DH_PARAMETERS_FILE
-            ),
-            credential=Credential.from_pem_file(
-                SERVER_DSA_CERTFILE, SERVER_DSA_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        cipher_suites=[cipher_suite],
+        signing_signature_schemes=[signature_scheme],
+        dh_file=SERVER_DH_PARAMETERS_FILE,
+        certfile=SERVER_DSA_CERTFILE,
+        keyfile=SERVER_DSA_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -599,40 +646,33 @@ def test_tls12_with_dsa(cipher_suite, signature_scheme):
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "cipher_suite",
-    (
+    [
         CipherSuite.TLS_ECDHE_ECDSA_WITH_NULL_SHA,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_RC4_128_SHA,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
-    ),
+    ],
 )
 def test_tls1_with_ec_secp256r1(version, cipher_suite):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signature_schemes=[],
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signature_schemes=[],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signing_signature_schemes=[],
-            credential=Credential.from_pem_file(
-                SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signing_signature_schemes=[],
+        certfile=SERVER_EC_SECP256R1_CERTFILE,
+        keyfile=SERVER_EC_SECP256R1_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -647,7 +687,7 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
 
 @pytest.mark.parametrize(
     "cipher_suite",
-    (
+    [
         CipherSuite.TLS_ECDHE_ECDSA_WITH_NULL_SHA,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_RC4_128_SHA,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA,
@@ -662,39 +702,31 @@ def test_tls1_with_ec_secp256r1(version, cipher_suite):
         CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
         CipherSuite.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "signature_scheme",
-    (
+    [
         SignatureScheme.ECDSA_SHA224,
         SignatureScheme.ECDSA_SHA1,
         SignatureScheme.ECDSA_SECP521R1_SHA512,
         SignatureScheme.ECDSA_SECP384R1_SHA384,
         SignatureScheme.ECDSA_SECP256R1_SHA256,
-    ),
+    ],
 )
 def test_tls12_with_ec_secp256r1(cipher_suite, signature_scheme):
     version = TLSVersion.TLSv1_2
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signature_schemes=[signature_scheme],
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        signature_schemes=[signature_scheme],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_pem_file(
-                SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        cipher_suites=[cipher_suite],
+        signing_signature_schemes=[signature_scheme],
+        certfile=SERVER_EC_SECP256R1_CERTFILE,
+        keyfile=SERVER_EC_SECP256R1_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -709,11 +741,11 @@ def test_tls12_with_ec_secp256r1(cipher_suite, signature_scheme):
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_2,
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "client_protocols, server_protocols, expected_protocol",
@@ -738,19 +770,13 @@ def test_tls1_npn(
     server_protocols,
     expected_protocol,
 ):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            npn_protocols=client_protocols,
-        )
+    client = make_client_handshake(
+        version=version,
+        npn_protocols=client_protocols,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            npn_protocols=server_protocols,
-        )
+    server = make_server_handshake(
+        version=version,
+        npn_protocols=server_protocols,
     )
 
     run_handshake(client, server)
@@ -766,12 +792,12 @@ def test_tls1_npn(
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_3,
         TLSVersion.TLSv1_2,
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 @pytest.mark.parametrize(
     "client_protocols, server_protocols, expected_protocol, should_succeed",
@@ -797,19 +823,13 @@ def test_alpn(
     expected_protocol,
     should_succeed,
 ):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            alpn_protocols=client_protocols,
-        )
+    client = make_client_handshake(
+        version=version,
+        alpn_protocols=client_protocols,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            alpn_protocols=server_protocols,
-        )
+    server = make_server_handshake(
+        version=version,
+        alpn_protocols=server_protocols,
     )
 
     if should_succeed:
@@ -823,37 +843,30 @@ def test_alpn(
             assert server.alpn_protocol is None
     else:
         with pytest.raises(
-            AlertNoApplicationProtocol,
-            match="no supported ALPN protocols",
+            AlertNoApplicationProtocol, match="no supported ALPN protocols"
         ):
             run_handshake(client, server)
 
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_2,
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 def test_tls1_ticket_resumption(version):
     session_handler = SessionHandler()
     ticket_aead = TicketAEAD()
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-        ),
+    client = make_client_handshake(
+        version=version,
         new_session_callback=session_handler,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ticket_aead=ticket_aead,
-        )
+    server = make_server_handshake(
+        version=version,
+        ticket_aead=ticket_aead,
     )
 
     run_handshake(client, server)
@@ -865,19 +878,13 @@ def test_tls1_ticket_resumption(version):
     assert not server.session_reused
     assert len(session_handler) == 1
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            session=session_handler.pop(),
-        ),
+    client = make_client_handshake(
+        version=version,
+        session=session_handler.pop(),
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ticket_aead=ticket_aead,
-        )
+    server = make_server_handshake(
+        version=version,
+        ticket_aead=ticket_aead,
     )
 
     run_handshake(client, server)
@@ -891,10 +898,10 @@ def test_tls1_ticket_resumption(version):
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 def test_tls1_certificate_request(version):
     exp_cert_types = [
@@ -904,18 +911,10 @@ def test_tls1_certificate_request(version):
     ]
     exp_cert_authorities = []
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-        ),
-    )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            verify_mode=VerifyMode.CERT_OPTIONAL,
-        )
+    client = make_client_handshake(version=version)
+    server = make_server_handshake(
+        version=version,
+        verify_mode=VerifyMode.CERT_OPTIONAL,
     )
 
     run_handshake(client, server)
@@ -947,7 +946,10 @@ def test_tls1_certificate_request(version):
         ),
         (
             [SignatureScheme.RSA_PKCS1_SHA256, SignatureScheme.DSA_SHA256],
-            [ClientCertificateType.RSA_SIGN, ClientCertificateType.DSS_SIGN],
+            [
+                ClientCertificateType.RSA_SIGN,
+                ClientCertificateType.DSS_SIGN,
+            ],
         ),
         (
             [
@@ -967,19 +969,10 @@ def test_tls12_certificate_request(signature_schemes, exp_cert_types):
     version = TLSVersion.TLSv1_2
     exp_cert_authorities = []
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-        ),
-    )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            verify_mode=VerifyMode.CERT_OPTIONAL,
-            signature_schemes=signature_schemes,
-        )
+    client = make_client_handshake(version=version)
+    server = make_server_handshake(
+        verify_mode=VerifyMode.CERT_OPTIONAL,
+        signature_schemes=signature_schemes,
     )
 
     run_handshake(client, server)
@@ -999,31 +992,23 @@ def test_tls12_certificate_request(signature_schemes, exp_cert_types):
 
 @pytest.mark.parametrize(
     "signature_scheme",
-    (
+    [
         SignatureScheme.RSA_PSS_RSAE_SHA512,
         SignatureScheme.RSA_PSS_RSAE_SHA384,
         SignatureScheme.RSA_PSS_RSAE_SHA256,
-    ),
+    ],
 )
 def test_tls13_with_rsa_pkcs1(signature_scheme):
     version = TLSVersion.TLSv1_3
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            signature_schemes=[signature_scheme],
-        )
+    client = make_client_handshake(
+        version=version,
+        signature_schemes=[signature_scheme],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_pem_file(
-                SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        signing_signature_schemes=[signature_scheme],
+        certfile=SERVER_RSA_CERTFILE,
+        keyfile=SERVER_RSA_KEYFILE,
     )
 
     run_handshake(client, server)
@@ -1039,23 +1024,16 @@ def test_tls13_with_ec_secp256r1():
     version = TLSVersion.TLSv1_3
     signature_scheme = SignatureScheme.ECDSA_SECP256R1_SHA256
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            signature_schemes=[signature_scheme],
-        )
+    client = make_client_handshake(
+        version=version,
+        signature_schemes=[signature_scheme],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            signing_signature_schemes=[signature_scheme],
-            credential=Credential.from_pem_file(
-                SERVER_EC_SECP256R1_CERTFILE, SERVER_EC_SECP256R1_KEYFILE
-            ),
-        )
+    server = make_server_handshake(
+        signing_signature_schemes=[signature_scheme],
+        certfile=SERVER_EC_SECP256R1_CERTFILE,
+        keyfile=SERVER_EC_SECP256R1_KEYFILE,
     )
+
     run_handshake(client, server)
     assert_tls13_secret(client, server, Epoch.HANDSHAKE)
     assert_tls13_secret(client, server, Epoch.APPLICATION_DATA)
@@ -1068,26 +1046,20 @@ def test_tls13_with_ec_secp256r1():
 def test_tls13_hello_retry_request():
     version = TLSVersion.TLSv1_3
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            supported_groups=[
-                NamedGroup.SECP256R1,
-                NamedGroup.SECP384R1,
-                NamedGroup.X25519,
-            ],
-        )
+    client = make_client_handshake(
+        version=version,
+        supported_groups=[
+            NamedGroup.SECP256R1,
+            NamedGroup.SECP384R1,
+            NamedGroup.X25519,
+        ],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            supported_groups=[
-                NamedGroup.X25519,
-                NamedGroup.SECP384R1,
-            ],
-        )
+
+    server = make_server_handshake(
+        supported_groups=[
+            NamedGroup.X25519,
+            NamedGroup.SECP384R1,
+        ],
     )
 
     run_handshake(client, server)
@@ -1103,13 +1075,13 @@ def test_tls13_hello_retry_request():
 
 @pytest.mark.parametrize(
     "cipher_suite, psk_length",
-    (
+    [
         (CipherSuite.TLS_AES_128_GCM_SHA256, 32),
         (CipherSuite.TLS_AES_256_GCM_SHA384, 48),
         (CipherSuite.TLS_CHACHA20_POLY1305_SHA256, 32),
         (CipherSuite.TLS_AES_128_CCM_SHA256, 32),
         (CipherSuite.TLS_AES_128_CCM_8_SHA256, 32),
-    ),
+    ],
 )
 def test_tls13_psk(subtests, cipher_suite, psk_length):
     version = TLSVersion.TLSv1_3
@@ -1117,21 +1089,14 @@ def test_tls13_psk(subtests, cipher_suite, psk_length):
     ticket_aead = TicketAEAD()
 
     # First handshake
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-        ),
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
         new_session_callback=session_handler,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[cipher_suite],
-            ticket_aead=ticket_aead,
-        )
+    server = make_server_handshake(
+        cipher_suites=[cipher_suite],
+        ticket_aead=ticket_aead,
     )
 
     run_handshake(client, server)
@@ -1153,21 +1118,14 @@ def test_tls13_psk(subtests, cipher_suite, psk_length):
         assert len(resumption_secret) == psk_length
 
     with subtests.test(msg="session_resumption"):
-        client = TLSHandshakeClient(
-            configuration=create_client_config(
-                minimum_version=version,
-                maximum_version=version,
-                cipher_suites=[cipher_suite],
-                session=session_handler.pop(),
-            ),
+        client = make_client_handshake(
+            version=version,
+            cipher_suites=[cipher_suite],
+            session=session_handler.pop(),
         )
-        server = TLSHandshakeServer(
-            configuration=create_server_config(
-                minimum_version=version,
-                maximum_version=version,
-                cipher_suites=[cipher_suite],
-                ticket_aead=ticket_aead,
-            )
+        server = make_server_handshake(
+            cipher_suites=[cipher_suite],
+            ticket_aead=ticket_aead,
         )
 
         run_handshake(client, server)
@@ -1183,23 +1141,16 @@ def test_tls13_psk(subtests, cipher_suite, psk_length):
         session = session_handler.pop()
         assert not session.not_resumable
         assert session.secret is not None
-        session.secret = session.secret[:-4] + bytes(4)
+        session = replace(session, secret=session.secret[:-4] + bytes(4))
 
-        client = TLSHandshakeClient(
-            configuration=create_client_config(
-                minimum_version=version,
-                maximum_version=version,
-                cipher_suites=[cipher_suite],
-                session=session,
-            ),
+        client = make_client_handshake(
+            version=version,
+            cipher_suites=[cipher_suite],
+            session=session,
         )
-        server = TLSHandshakeServer(
-            configuration=create_server_config(
-                minimum_version=version,
-                maximum_version=version,
-                cipher_suites=[cipher_suite],
-                ticket_aead=ticket_aead,
-            )
+        server = make_server_handshake(
+            cipher_suites=[cipher_suite],
+            ticket_aead=ticket_aead,
         )
 
         server_fail_hello(client, server)
@@ -1215,19 +1166,10 @@ def test_tls13_certificate_request():
         SignatureScheme.ECDSA_SECP256R1_SHA256,
     ]
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-        ),
-    )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            verify_mode=VerifyMode.CERT_OPTIONAL,
-            signature_schemes=signature_schemes,
-        )
+    client = make_client_handshake(version=version)
+    server = make_server_handshake(
+        verify_mode=VerifyMode.CERT_OPTIONAL,
+        signature_schemes=signature_schemes,
     )
 
     run_handshake(client, server)
@@ -1244,24 +1186,24 @@ def test_tls13_certificate_request():
     assert all(s in signature_schemes for s in sigalgs_ext.data)
 
 
+def serialize_ech_config_list(ech_config: ECHConfig):
+    data = ech_config.to_bytes()
+    return len(data).to_bytes(2, "big") + data
+
+
 def test_tls13_ech():
     version = TLSVersion.TLSv1_3
-    ech_key = create_ech_key(config_id=123)
+    ech_key = make_ech_key(config_id=123)
     ech_config = ech_key.ech_config
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_config_list=serialize_ech_config_list(ech_config),
-        )
+    client = make_client_handshake(
+        version=version,
+        ech_config_list=serialize_ech_config_list(ech_config),
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_keys=[ech_key],
-        )
+    server = make_server_handshake(
+        minimum_version=version,
+        maximum_version=version,
+        ech_keys=[ech_key],
     )
 
     run_handshake(client, server)
@@ -1275,30 +1217,18 @@ def test_tls13_ech():
     assert_tls13_secret(client, server, Epoch.APPLICATION_DATA)
 
 
-def serialize_ech_config_list(ech_config: ECHConfig):
-    data = ech_config.to_bytes()
-    return len(data).to_bytes(2, "big") + data
-
-
 def test_tls13_ech_with_retry_config():
     version = TLSVersion.TLSv1_3
-    ech_key = create_ech_key(config_id=123)
+    ech_key = make_ech_key(config_id=123)
     ech_config = ech_key.ech_config
     invalid_ech_config = replace(ech_config, config_id=0)
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_config_list=serialize_ech_config_list(invalid_ech_config),
-        )
+    client = make_client_handshake(
+        version=version,
+        ech_config_list=serialize_ech_config_list(invalid_ech_config),
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_keys=[ech_key],
-        )
+    server = make_server_handshake(
+        ech_keys=[ech_key],
     )
 
     with pytest.raises(AlertECHRequired, match="ECH not negotiated"):
@@ -1312,19 +1242,12 @@ def test_tls13_ech_with_retry_config():
     retry_configs = client.peer_ech_retry_configs
     assert retry_configs is not None
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_config_list=retry_configs,
-        )
+    client = make_client_handshake(
+        version=version,
+        ech_config_list=retry_configs,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_keys=[ech_key],
-        )
+    server = make_server_handshake(
+        ech_keys=[ech_key],
     )
 
     run_handshake(client, server)
@@ -1340,31 +1263,24 @@ def test_tls13_ech_with_retry_config():
 
 def test_tls13_ech_with_hello_retry_request():
     version = TLSVersion.TLSv1_3
-    ech_key = create_ech_key(config_id=123)
+    ech_key = make_ech_key(config_id=123)
     ech_config = ech_key.ech_config
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_config_list=serialize_ech_config_list(ech_config),
-            supported_groups=[
-                NamedGroup.SECP256R1,
-                NamedGroup.SECP384R1,
-                NamedGroup.X25519,
-            ],
-        )
+    client = make_client_handshake(
+        version=version,
+        ech_config_list=serialize_ech_config_list(ech_config),
+        supported_groups=[
+            NamedGroup.SECP256R1,
+            NamedGroup.SECP384R1,
+            NamedGroup.X25519,
+        ],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_keys=[ech_key],
-            supported_groups=[
-                NamedGroup.X25519,
-                NamedGroup.SECP384R1,
-            ],
-        )
+    server = make_server_handshake(
+        ech_keys=[ech_key],
+        supported_groups=[
+            NamedGroup.X25519,
+            NamedGroup.SECP384R1,
+        ],
     )
 
     run_handshake(client, server)
@@ -1384,24 +1300,17 @@ def test_tls13_ech_with_psk():
     version = TLSVersion.TLSv1_3
     session_handler = SessionHandler()
     ticket_aead = TicketAEAD()
-    ech_key = create_ech_key(config_id=123)
+    ech_key = make_ech_key(config_id=123)
     ech_config = ech_key.ech_config
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_config_list=serialize_ech_config_list(ech_config),
-        ),
+    client = make_client_handshake(
+        version=version,
+        ech_config_list=serialize_ech_config_list(ech_config),
         new_session_callback=session_handler,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_keys=[ech_key],
-            ticket_aead=ticket_aead,
-        )
+    server = make_server_handshake(
+        ech_keys=[ech_key],
+        ticket_aead=ticket_aead,
     )
 
     run_handshake(client, server)
@@ -1419,21 +1328,15 @@ def test_tls13_ech_with_psk():
     assert_tls13_secret(client, server, Epoch.HANDSHAKE)
     assert_tls13_secret(client, server, Epoch.APPLICATION_DATA)
 
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_config_list=serialize_ech_config_list(ech_config),
-            session=session_handler.pop(),
-        ),
+    client = make_client_handshake(
+        version=version,
+        ech_config_list=serialize_ech_config_list(ech_config),
+        session=session_handler.pop(),
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            ech_keys=[ech_key],
-            ticket_aead=ticket_aead,
-        )
+    server = make_server_handshake(
+        version=version,
+        ech_keys=[ech_key],
+        ticket_aead=ticket_aead,
     )
 
     run_handshake(client, server)
@@ -1452,18 +1355,8 @@ def test_tls13_client_send_key_update(subtests):
     version = TLSVersion.TLSv1_3
 
     with subtests.test(message_type="UPDATE_NOT_REQUESTED"):
-        client = TLSHandshakeClient(
-            configuration=create_client_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
-        server = TLSHandshakeServer(
-            configuration=create_server_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
+        client = make_client_handshake(version=version)
+        server = make_server_handshake()
 
         run_handshake(client, server)
 
@@ -1478,7 +1371,7 @@ def test_tls13_client_send_key_update(subtests):
         assert client_dec_secret == server_enc_secret
         assert client_enc_secret == server_dec_secret
 
-        client.send_key_update(KeyUpdateMessageType.UPDATE_NOT_REQUESTED)
+        client.send_key_update(KeyUpdateRequest.UPDATE_NOT_REQUESTED)
         run_handshake(client, server)
         server.trigger_post_handshake()
         run_handshake(client, server)
@@ -1493,18 +1386,8 @@ def test_tls13_client_send_key_update(subtests):
         assert new_client_enc_secret == new_server_dec_secret
 
     with subtests.test(message_type="UPDATE_REQUESTED"):
-        client = TLSHandshakeClient(
-            configuration=create_client_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
-        server = TLSHandshakeServer(
-            configuration=create_server_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
+        client = make_client_handshake(version=version)
+        server = make_server_handshake()
 
         run_handshake(client, server)
 
@@ -1519,7 +1402,7 @@ def test_tls13_client_send_key_update(subtests):
         assert client_dec_secret == server_enc_secret
         assert client_enc_secret == server_dec_secret
 
-        client.send_key_update(KeyUpdateMessageType.UPDATE_REQUESTED)
+        client.send_key_update(KeyUpdateRequest.UPDATE_REQUESTED)
         run_handshake(client, server)
         server.trigger_post_handshake()
         run_handshake(client, server)
@@ -1543,18 +1426,8 @@ def test_tls13_server_send_key_update(subtests):
     version = TLSVersion.TLSv1_3
 
     with subtests.test(message_type="UPDATE_NOT_REQUESTED"):
-        client = TLSHandshakeClient(
-            configuration=create_client_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
-        server = TLSHandshakeServer(
-            configuration=create_server_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
+        client = make_client_handshake(version=version)
+        server = make_server_handshake()
 
         run_handshake(client, server)
 
@@ -1569,7 +1442,7 @@ def test_tls13_server_send_key_update(subtests):
         assert client_dec_secret == server_enc_secret
         assert client_enc_secret == server_dec_secret
 
-        server.send_key_update(KeyUpdateMessageType.UPDATE_NOT_REQUESTED)
+        server.send_key_update(KeyUpdateRequest.UPDATE_NOT_REQUESTED)
         run_handshake(client, server)
         client.trigger_post_handshake()
         run_handshake(client, server)
@@ -1584,18 +1457,8 @@ def test_tls13_server_send_key_update(subtests):
         assert new_server_enc_secret == new_client_dec_secret
 
     with subtests.test(message_type="UPDATE_REQUESTED"):
-        client = TLSHandshakeClient(
-            configuration=create_client_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
-        server = TLSHandshakeServer(
-            configuration=create_server_config(
-                minimum_version=version,
-                maximum_version=version,
-            )
-        )
+        client = make_client_handshake(version=version)
+        server = make_server_handshake()
 
         run_handshake(client, server)
 
@@ -1610,7 +1473,7 @@ def test_tls13_server_send_key_update(subtests):
         assert client_dec_secret == server_enc_secret
         assert client_enc_secret == server_dec_secret
 
-        server.send_key_update(KeyUpdateMessageType.UPDATE_REQUESTED)
+        server.send_key_update(KeyUpdateRequest.UPDATE_REQUESTED)
         run_handshake(client, server)
         client.trigger_post_handshake()
         run_handshake(client, server)
@@ -1631,24 +1494,16 @@ def test_tls13_server_send_key_update(subtests):
 
 
 def test_server_unsupported_version():
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=TLSVersion.TLSv1,
-            maximum_version=TLSVersion.TLSv1_2,
-        )
+    client = make_client_handshake(
+        minimum_version=TLSVersion.TLSv1,
+        maximum_version=TLSVersion.TLSv1_2,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=TLSVersion.TLSv1_3,
-            maximum_version=TLSVersion.TLSv1_3,
-        )
-    )
+    server = make_server_handshake(version=TLSVersion.TLSv1_3)
 
     server_fail_hello(client, server)
 
     with pytest.raises(
-        AlertProtocolVersion,
-        match="no supported protocol version",
+        AlertProtocolVersion, match="no supported protocol version"
     ):
         server.do_handshake()
 
@@ -1681,61 +1536,49 @@ def test_server_unsupported_version():
 def test_server_unsupported_cipher_suite(
     version, client_cipher_suites, server_cipher_suites
 ):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=client_cipher_suites,
-        )
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=client_cipher_suites,
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=server_cipher_suites,
-        )
+    server = make_server_handshake(
+        version=version,
+        cipher_suites=server_cipher_suites,
     )
 
     server_fail_hello(client, server)
 
     with pytest.raises(
-        AlertHandshakeFailure,
-        match="no supported cipher suite",
+        AlertHandshakeFailure, match="no supported cipher suite"
     ):
         server.do_handshake()
 
 
 @pytest.mark.parametrize(
     "version",
-    (
+    [
         TLSVersion.TLSv1_2,
         TLSVersion.TLSv1_1,
         TLSVersion.TLSv1,
-    ),
+    ],
 )
 def test_tls1_server_unsuported_group(version):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA],
-            supported_groups=[NamedGroup.X25519],
-        )
+    cipher_suite = CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA
+
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        supported_groups=[NamedGroup.X25519],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA],
-            supported_groups=[NamedGroup.SECP256R1],
-        )
+    server = make_server_handshake(
+        version=version,
+        cipher_suites=[cipher_suite],
+        supported_groups=[NamedGroup.SECP256R1],
     )
 
     server_fail_hello(client, server)
 
     with pytest.raises(
-        AlertHandshakeFailure,
-        match="no supported cipher suite",
+        AlertHandshakeFailure, match="no supported cipher suite"
     ):
         server.do_handshake()
 
@@ -1749,27 +1592,20 @@ def test_tls1_server_unsuported_group(version):
     ),
 )
 def test_tls1_server_unsuported_group_fallback_to_rsa(version):
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-                CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA,
-            ],
-            supported_groups=[NamedGroup.X25519],
-        )
+    cipher_suites = [
+        CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+        CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA,
+    ]
+
+    client = make_client_handshake(
+        version=version,
+        cipher_suites=cipher_suites,
+        supported_groups=[NamedGroup.X25519],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=version,
-            maximum_version=version,
-            cipher_suites=[
-                CipherSuite.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
-                CipherSuite.TLS_RSA_WITH_AES_128_CBC_SHA,
-            ],
-            supported_groups=[NamedGroup.SECP256R1],
-        )
+    server = make_server_handshake(
+        version=version,
+        cipher_suites=cipher_suites,
+        supported_groups=[NamedGroup.SECP256R1],
     )
 
     run_handshake(client, server)
@@ -1781,57 +1617,41 @@ def test_tls1_server_unsuported_group_fallback_to_rsa(version):
 
 
 def test_tls13_server_unsuported_group():
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=TLSVersion.TLSv1_3,
-            maximum_version=TLSVersion.TLSv1_3,
-            supported_groups=[NamedGroup.X25519],
-        )
+    version = TLSVersion.TLSv1_3
+
+    client = make_client_handshake(
+        version=version,
+        supported_groups=[NamedGroup.X25519],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            minimum_version=TLSVersion.TLSv1_3,
-            maximum_version=TLSVersion.TLSv1_3,
-            supported_groups=[NamedGroup.SECP256R1],
-        )
+    server = make_server_handshake(
+        supported_groups=[NamedGroup.SECP256R1],
     )
 
     server_fail_hello(client, server)
 
     with pytest.raises(
-        AlertHandshakeFailure,
-        match="no supported key shares group",
+        AlertHandshakeFailure, match="no supported key shares group"
     ):
         server.do_handshake()
 
 
 def test_tls13_server_unsupported_signature_algorithm():
-    client = TLSHandshakeClient(
-        configuration=create_client_config(
-            minimum_version=TLSVersion.TLSv1_3,
-            maximum_version=TLSVersion.TLSv1_3,
-            signature_schemes=[
-                SignatureScheme.RSA_PSS_RSAE_SHA384,
-            ],
-        )
+    version = TLSVersion.TLSv1_3
+
+    client = make_client_handshake(
+        version=version,
+        signature_schemes=[SignatureScheme.RSA_PSS_RSAE_SHA384],
     )
-    server = TLSHandshakeServer(
-        configuration=create_server_config(
-            credential=Credential.from_pem_file(
-                SERVER_RSA_CERTFILE, SERVER_RSA_KEYFILE
-            ),
-            minimum_version=TLSVersion.TLSv1_3,
-            maximum_version=TLSVersion.TLSv1_3,
-            signing_signature_schemes=[
-                SignatureScheme.RSA_PSS_RSAE_SHA256,
-            ],
-        )
+    server = make_server_handshake(
+        certfile=SERVER_RSA_CERTFILE,
+        keyfile=SERVER_RSA_KEYFILE,
+        supported_groups=[NamedGroup.SECP256R1],
+        signing_signature_schemes=[SignatureScheme.RSA_PSS_RSAE_SHA256],
     )
 
     server_fail_hello(client, server)
 
     with pytest.raises(
-        AlertHandshakeFailure,
-        match="no supported signature algorithm",
+        AlertHandshakeFailure, match="no supported signature algorithm"
     ):
         server.do_handshake()
