@@ -2161,28 +2161,30 @@ class TLSHandshakeServer(TLSHandshake):
             ExtensionType.ECH_OUTER_EXTENSIONS
         )
         if ext_data is not None:
+            last_idx = -1
             seen = set(inner_hello.extensions.get_types())
             base_extensions = inner_hello.extensions.raw
             inner_extensions = base_extensions[:idx]
             inner_ech_outer_ext = ECHOuterExtension.from_bytes(ext_data)
 
             for ext_type in inner_ech_outer_ext.data:
-                # Since we have confirmed that the ECH extension exists,
-                # it is certain that the ECH extension type has been included
-                # in 'seen'
                 if ext_type in seen:
                     raise AlertIllegalParameter(
                         "received duplicate extension in ECH outer extension"
                     )
 
-                seen.add(ext_type)
-
-                _, ext_data = outer_hello.extensions.find(ext_type)
+                outer_idx, ext_data = outer_hello.extensions.find(ext_type)
                 if ext_data is None:
                     raise AlertIllegalParameter(
                         "referenced outer extension not found in outer hello"
                     )
+                if outer_idx <= last_idx:
+                    raise AlertIllegalParameter(
+                        "received invalid ECH outer extension order"
+                    )
 
+                last_idx = outer_idx
+                seen.add(ext_type)
                 inner_extensions.append((ext_type, ext_data))
 
             inner_extensions.extend(base_extensions[idx + 1 :])
