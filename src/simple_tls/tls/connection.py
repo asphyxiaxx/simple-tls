@@ -84,7 +84,6 @@ MAX_WARNING_ALERTS = 5
 class ConnectionState:
     epoch: Epoch
     cipher: TLSCipher | None = None
-    record_splitting: bool = False
     hide_content_type: bool = False
     sequence_number: int = 0
 
@@ -141,7 +140,7 @@ class TLSConnection:
             bytearray(MAX_PLAINTEXT_LENGTH + 2048)
         )
         self._seal_buf: memoryview = memoryview(
-            bytearray(MAX_PLAINTEXT_LENGTH + 2 * (HEADER_LENGTH + 2048))
+            bytearray(MAX_PLAINTEXT_LENGTH + 2048 + HEADER_LENGTH)
         )
         self._seal_single_buf: memoryview = memoryview(
             bytearray(MAX_PLAINTEXT_LENGTH + 2048)
@@ -249,10 +248,11 @@ class TLSConnection:
     ) -> int | bytes:
         if length < 0:
             raise ValueError("length cannot be negative number")
+        if buffer is not None:
+            length = min(len(buffer), length)
 
         hs = self._handshake
         app_data = None
-        app_data_len = 0
 
         while app_data is None:
             pending_offset = self._pending_app_buf_offset
@@ -264,9 +264,6 @@ class TLSConnection:
                     app_data_len = pending_remaining
                 else:
                     app_data_len = length
-
-                if buffer is not None and len(buffer) < app_data_len:
-                    raise ValueError("buffer too small")
 
                 app_data = self._pending_app_buf[
                     pending_offset : pending_offset + app_data_len
@@ -308,8 +305,7 @@ class TLSConnection:
                         "received too much early data",
                     )
 
-            buffer_too_small = buffer is not None and len(buffer) < len(data)
-            if 0 <= length < len(data) or buffer_too_small:
+            if 0 <= length < len(data):
                 assert pending_remaining == 0
                 self._pending_app_buf[0 : len(data)] = data
                 self._pending_app_buf_offset = 0
@@ -319,7 +315,6 @@ class TLSConnection:
 
         if buffer is not None:
             app_data_len = len(app_data)
-            assert len(buffer) >= app_data_len
             buffer[0:app_data_len] = app_data
             return app_data_len
 
@@ -502,12 +497,6 @@ class TLSConnection:
                 encrypt_then_mac=context.encrypt_then_mac,
             )
 
-            if (
-                context.version < TLSVersion.TLSv1_1
-                and state.cipher.is_block_cipher()
-            ):
-                state.record_splitting = True
-
             if context.version >= TLSVersion.TLSv1_3:
                 state.hide_content_type = True
 
@@ -552,14 +541,12 @@ class TLSConnection:
             return
 
         fragment_len = self._send_record_limit - 1
-        content_type = ContentType.HANDSHAKE
+        ct = ContentType.HANDSHAKE
 
         with memoryview(b"".join(pending_flight)) as view:
             for i in range(0, len(view), fragment_len):
-                record_data = self._seal_record(
-                    content_type, view[i : i + fragment_len]
-                )
-                self._pending_flight.extend(record_data)
+                record = self._seal_record(ct, view[i : i + fragment_len])
+                self._pending_flight.extend(record)
 
         self._handshake.clear_flight()
 
@@ -580,37 +567,14 @@ class TLSConnection:
         if not data:
             return
 
-        record_data = self._seal_record(content_type, data)
-        self._out_buf.extend(record_data)
+        record = self._seal_record(content_type, data)
+        self._out_buf.extend(record)
 
     def _seal_record(self, content_type: int, plaintext: Buffer) -> memoryview:
-        state = self._write_state
-        out_buf = self._seal_buf
-        dest_view = out_buf  # Represents the remaining writable window/view
-        total_written = 0
-
-        if (
-            state.record_splitting
-            and content_type == ContentType.APPLICATION_DATA
-            and len(plaintext) > 1
-        ):
-            written = self._seal_single(content_type, plaintext[:1], dest_view)
-            plaintext = plaintext[1:]
-            dest_view = dest_view[written:]
-            total_written = written
-
-        total_written += self._seal_single(content_type, plaintext, dest_view)
-        return out_buf[:total_written]
-
-    def _seal_single(
-        self,
-        content_type: int,
-        plaintext: Buffer,
-        out_buf: memoryview,
-    ) -> int:
         assert len(plaintext) <= self._send_record_limit
 
         state = self._write_state
+        out_buf = self._seal_buf
         out_data_buf = out_buf[HEADER_LENGTH:]
 
         if state.hide_content_type:
@@ -642,9 +606,8 @@ class TLSConnection:
             header = self._get_header(content_type, record_version, ct_len)
 
         out_buf[0:HEADER_LENGTH] = header
-        out_len = HEADER_LENGTH + ct_len
 
-        return out_len
+        return out_buf[0 : HEADER_LENGTH + ct_len]
 
     def _open_record(self) -> tuple[int, memoryview]:
         state = self._read_state
