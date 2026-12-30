@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -53,7 +54,25 @@ class SSLSession:
 
     @property
     def id(self) -> bytes:
-        return int_to_bytes(id(self._session))
+        session = self._session
+        h = hashlib.blake2b(digest_size=16)
+
+        for part in (
+            session.is_server,
+            session.version,
+            session.cipher_suite,
+            session.protocol,
+            session.extended_master_secret,
+            session.session_id,
+            session.ticket,
+        ):
+            if isinstance(part, int):
+                h.update(int_to_bytes(part))
+            else:
+                h.update(len(part).to_bytes(2, "big"))
+                h.update(part)
+
+        return h.digest()
 
     @property
     def ticket_lifetime_hint(self) -> int:
@@ -72,3 +91,8 @@ class SSLSession:
     def timeout(self) -> int:
         """The maximum timeout duration for the session."""
         return int(self._session.timeout.total_seconds())
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, SSLSession):
+            return self.id == other.id
+        return NotImplemented

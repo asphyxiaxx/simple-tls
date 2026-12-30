@@ -769,6 +769,12 @@ class SSLContext(_ssl.SSLContext):
             )
 
     def _get_version(self, value: TLSVersion) -> tls.TLSVersion:
+        if self._protocol == PROTOCOL_TLSv1:
+            return tls.TLSVersion.TLSv1
+        if self.protocol == PROTOCOL_TLSv1_1:
+            return tls.TLSVersion.TLSv1_1
+        if self.protocol == PROTOCOL_TLSv1_2:
+            return tls.TLSVersion.TLSv1_2
         if value == TLSVersion.MAXIMUM_SUPPORTED:
             value = MAXIMUM_VERSION_SUPPORTED
         elif value == TLSVersion.MINIMUM_SUPPORTED:

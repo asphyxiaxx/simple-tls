@@ -240,5 +240,8 @@ class SSLObject(_ssl.SSLObject):
         """
         return self._sslobj.version()
 
+    def group(self) -> str | None:
+        return self._sslobj.group()
+
     def verify_client_post_handshake(self) -> None:
         raise NotImplementedError("Post handshake auth is not supported")

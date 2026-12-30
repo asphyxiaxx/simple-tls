@@ -65,7 +65,9 @@ from ._constants import (
     HAS_ECDH,
     HAS_ECH,
     HAS_NEVER_CHECK_COMMON_NAME,
+    HAS_PHA,
     HAS_PSK,
+    HAS_PSK_TLS13,
     HAS_SNI,
     OP_ALL,
     OP_CIPHER_SERVER_PREFERENCE,
@@ -105,6 +107,7 @@ from ._constants import (
     TLSVersion,
     VerifyFlags,
     VerifyMode,
+    _SSLMethod,
 )
 from ._context import (
     SSLContext,
@@ -112,6 +115,7 @@ from ._context import (
     get_server_certificate,
 )
 from ._exceptions import (
+    CertificateError,
     SSLCertVerificationError,
     SSLECHRejectedError,
     SSLEOFError,
@@ -134,6 +138,7 @@ from ._utils import (
     RAND_status,
     cert_time_to_seconds,
     get_default_verify_paths,
+    get_protocol_name,
 )
 
 if sys.platform == "win32":
@@ -183,7 +188,9 @@ __all__ = [
     "HAS_ECDH",
     "HAS_ECH",
     "HAS_NEVER_CHECK_COMMON_NAME",
+    "HAS_PHA",
     "HAS_PSK",
+    "HAS_PSK_TLS13",
     "HAS_SNI",
     "OP_ALL",
     "OP_CIPHER_SERVER_PREFERENCE",
@@ -205,6 +212,7 @@ __all__ = [
     "SSL_ERROR_WANT_READ",
     "SSL_ERROR_WANT_WRITE",
     "AlertDescription",
+    "CertificateError",
     "DER_cert_to_PEM_cert",
     "DefaultVerifyPaths",
     "ECHStatus",
@@ -242,10 +250,12 @@ __all__ = [
     "TLSVersion",
     "VerifyFlags",
     "VerifyMode",
+    "_SSLMethod",
     "cert_time_to_seconds",
     "create_default_context",
     "enum_certificates",
     "get_default_verify_paths",
+    "get_protocol_name",
     "get_server_certificate",
     "socket_error",
 ]

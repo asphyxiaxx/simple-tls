@@ -317,8 +317,13 @@ class SSLSocket(_ssl.SSLSocket):
             return self._sslobj.shared_ciphers()
         return None
 
-    def compression(self) -> None:
+    def compression(self) -> str | None:
         self._checkClosed()
+        return None
+
+    def group(self) -> str | None:
+        if self._sslobj is not None:
+            return self._sslobj.group()
         return None
 
     def send(self, data: ReadableBuffer, flags: int = 0) -> int:

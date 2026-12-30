@@ -15,6 +15,15 @@ VerifyFlags = _ssl.VerifyFlags
 VerifyMode = _ssl.VerifyMode
 
 
+class _SSLMethod(enum.IntEnum):
+    PROTOCOL_TLSv1 = 3
+    PROTOCOL_TLSv1_1 = 4
+    PROTOCOL_TLSv1_2 = 5
+    PROTOCOL_TLS = 2
+    PROTOCOL_TLS_CLIENT = 16
+    PROTOCOL_TLS_SERVER = 17
+
+
 class AlertDescription(enum.IntEnum):
     ALERT_DESCRIPTION_ACCESS_DENIED = 49
     ALERT_DESCRIPTION_BAD_CERTIFICATE = 42
@@ -138,6 +147,7 @@ HAS_ALPN: Final[bool] = True
 HAS_ECDH: Final[bool] = True
 HAS_ECH: Final[bool] = True
 HAS_PSK: Final[bool] = False
+HAS_PSK_TLS13: Final[bool] = False
 HAS_NEVER_CHECK_COMMON_NAME: Final[bool] = False
 HAS_PHA: Final[bool] = False
 HAS_TLSv1_2: Final[bool] = True
@@ -180,12 +190,12 @@ OP_NO_TLSv1_3: Final = Options.OP_NO_TLSv1_3
 
 
 # Protocol
-PROTOCOL_TLS: Final = _ssl.PROTOCOL_TLS
-PROTOCOL_TLS_CLIENT: Final = _ssl.PROTOCOL_TLS_CLIENT
-PROTOCOL_TLS_SERVER: Final = _ssl.PROTOCOL_TLS_SERVER
-PROTOCOL_TLSv1: Final = _ssl.PROTOCOL_TLSv1
-PROTOCOL_TLSv1_1: Final = _ssl.PROTOCOL_TLSv1_1
-PROTOCOL_TLSv1_2: Final = _ssl.PROTOCOL_TLSv1_2
+PROTOCOL_TLS: Final = _SSLMethod.PROTOCOL_TLS
+PROTOCOL_TLS_CLIENT: Final = _SSLMethod.PROTOCOL_TLS_CLIENT
+PROTOCOL_TLS_SERVER: Final = _SSLMethod.PROTOCOL_TLS_SERVER
+PROTOCOL_TLSv1: Final = _SSLMethod.PROTOCOL_TLSv1
+PROTOCOL_TLSv1_1: Final = _SSLMethod.PROTOCOL_TLSv1_1
+PROTOCOL_TLSv1_2: Final = _SSLMethod.PROTOCOL_TLSv1_2
 
 
 # SSL Error codes
@@ -272,6 +282,13 @@ class Group(enum.Enum):
                 member.ecdh_curve_name is not None
                 and member.ecdh_curve_name.casefold() == needle
             ):
+                return member
+        raise ValueError("unrecognized group")
+
+    @classmethod
+    def from_group_id(cls, id: int) -> Group:
+        for member in cls.iter():
+            if member.group == id:
                 return member
         raise ValueError("unrecognized group")
 

@@ -16,7 +16,7 @@ from simple_tls import tls
 from simple_tls.crypto.utils import bytes_to_int
 from simple_tls.tls.extensions import ECHConfig
 
-from ._constants import ECHStatus, SSLErrorNumber, TLSVersion
+from ._constants import ECHStatus, SSLErrorNumber, TLSVersion, _SSLMethod
 from ._exceptions import (
     SSLCertVerificationError,
     SSLECHRejectedError,
@@ -34,6 +34,7 @@ if sys.version_info < (3, 12):
     from typing_extensions import Buffer
 else:
     from collections.abc import Buffer
+
 
 _E = TypeVar("_E", bound="SSLError")
 
@@ -78,6 +79,12 @@ if sys.platform == "win32":
 
 MINIMUM_VERSION_SUPPORTED = TLSVersion.TLSv1
 MAXIMUM_VERSION_SUPPORTED = TLSVersion.TLSv1_3
+
+_PROTOCOL_NAMES = {v: n for n, v in _SSLMethod.__members__.items()}
+
+
+def get_protocol_name(protocol_code: int) -> str:
+    return _PROTOCOL_NAMES.get(protocol_code, "<unknown>")  # type: ignore
 
 
 def certificate_is_ca(certificate: x509.Certificate) -> bool:
@@ -356,6 +363,8 @@ def load_ech_config(data: ReadableBuffer) -> bytes:
 
 
 def map_alerts(sslobj: SSLConnection | None, alert: tls.TLSAlert) -> SSLError:
+    err: SSLError
+
     if alert.description == tls.AlertDescription.ECH_REQUIRED:
         err = set_err(
             SSLECHRejectedError,
@@ -373,12 +382,15 @@ def map_alerts(sslobj: SSLConnection | None, alert: tls.TLSAlert) -> SSLError:
         tls.AlertDescription.CERTIFICATE_EXPIRED,
         tls.AlertDescription.BAD_CERTIFICATE,
     ):
-        raise set_err(
+        err = set_err(
             SSLCertVerificationError,
-            f"certificate verify failed: {alert.reason!s}",
+            "certificate verify failed",
             library="SSL",
             reason="CERTIFICATE_VERIFY_FAILED",
         )
+        err.verify_code = 20
+        err.verify_message = str(alert.reason)
+        return err
 
     try:
         message, reason = _ERROR_REASONS[alert.description]
@@ -411,7 +423,6 @@ def set_err(
         err = message
 
     self = cls(errno, err)
-    # self.errno = errno
     self.library = library  # type: ignore
     self.reason = reason  # type: ignore
     return self
@@ -444,6 +455,22 @@ _ERROR_REASONS: dict[int, tuple[str, str]] = {
     tls.AlertDescription.BAD_RECORD_MAC: (
         "decryption failed or bad record mac",
         "DECRYPTION_FAILED_OR_BAD_RECORD_MAC",
+    ),
+    tls.AlertDescription.HANDSHAKE_FAILURE: (
+        "tls alert handshake failure",
+        "TLS_ALERT_HANDSHAKE_FAILURE",
+    ),
+    tls.AlertDescription.INTERNAL_ERROR: (
+        "tlsv1 alert internal error",
+        "TLSV1_ALERT_INTERNAL_ERROR",
+    ),
+    tls.AlertDescription.ACCESS_DENIED: (
+        "tlsv1 alert access denied",
+        "TLSV1_ALERT_ACCESS_DENIED",
+    ),
+    tls.AlertDescription.UNKNOWN_CA: (
+        "tlsv1 alert unknown ca",
+        "TLSV1_ALERT_UNKNOWN_CA",
     ),
 }
 

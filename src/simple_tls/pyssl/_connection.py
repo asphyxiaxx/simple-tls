@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import ssl as _ssl
+import sys
 import weakref
 from collections.abc import Callable
 from socket import socket
-from typing import TYPE_CHECKING, Any, cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from cryptography.hazmat.primitives import serialization
 
@@ -15,6 +17,7 @@ from ._constants import (
     PROTOCOL_TLS_CLIENT,
     PROTOCOL_TLS_SERVER,
     ECHStatus,
+    Group,
     Options,
     SSLErrorNumber,
 )
@@ -67,15 +70,19 @@ class SSLConnection:
 
         if server_side:
             if context.protocol == PROTOCOL_TLS_CLIENT:
-                raise TypeError(
+                raise set_err(
+                    SSLError,
                     "Cannot create a server socket with a PROTOCOL_TLS_CLIENT "
-                    "context"
+                    "context",
+                    errno=0,
                 )
         else:
             if context.protocol == PROTOCOL_TLS_SERVER:
-                raise TypeError(
+                raise set_err(
+                    SSLError,
                     "Cannot create a client socket with a PROTOCOL_TLS_SERVER "
-                    "context"
+                    "context",
+                    errno=0,
                 )
 
         if incoming is not None and outgoing is not None:
@@ -95,7 +102,9 @@ class SSLConnection:
         self._owner: weakref.ReferenceType[Any] | None = None
         self._server_hostname: str | None = server_hostname
         self._session: SSLSession | None = None
+        self._alpn_protocols: list[bytes] | None = None
         self._ech_config: bytes | None = ech_config
+        self._got_eof_error: bool = False
 
         self.context = context
         if owner is not None:
@@ -150,7 +159,7 @@ class SSLConnection:
     def session(self, value: SSLSession | None) -> None:
         if value is not None:
             if not isinstance(value, SSLSession):
-                raise ValueError("Value is not a SSLSession.")
+                raise TypeError("Value is not a SSLSession.")
             if self.context is not value.context:
                 raise ValueError("Session refers to a different SSLContext.")
         if self.server_side:
@@ -192,21 +201,28 @@ class SSLConnection:
             self._perform_io(self._conn.shutdown)
 
     def read(
-        self,
-        len: int = 1024,
-        buffer: WritableBuffer | None = None,
+        self, len: int = 1024, buffer: WritableBuffer | None = None
     ) -> bytes:
-        if len == 0:
-            if buffer is not None:
-                return 0  # type: ignore
-            return b""
+        if buffer is None and len < 0:
+            raise ValueError("negative length not allowed")
 
         if self._conn is None:
             self._init_conn()
 
         conn = cast(tls.TLSConnection, self._conn)
         try:
-            return self._perform_io(conn.read, len, buffer)
+            if buffer is None:
+                if len == 0:
+                    return b""
+                return self._perform_io(conn.read, len, buffer)
+            with memoryview(buffer).cast("B") as view:
+                if len < 0:
+                    len = view.nbytes
+                else:
+                    len = min(len, view.nbytes)
+                if len == 0:
+                    return 0  # type: ignore
+                return self._perform_io(conn.read, len, view)
         except SSLZeroReturnError:
             if buffer is not None:
                 return 0  # type: ignore
@@ -229,13 +245,7 @@ class SSLConnection:
         try:
             return self._perform_io(conn.write, data)
         except SSLZeroReturnError:
-            raise set_err(
-                SSLError,
-                "protocol is shutdown",
-                library="SSL",
-                reason="PROTOCOL_IS_SHUTDOWN",
-                errno=SSLErrorNumber.SSL_ERROR_EOF,
-            ) from None
+            self._raise_eof()
 
     def pending(self) -> int:
         if self._conn is None:
@@ -256,28 +266,26 @@ class SSLConnection:
                 return get_cipher_tuple(cipher_suite)
         return None
 
+    def group(self) -> str | None:
+        if self._conn is not None:
+            group = self._conn.group
+            if group is not None:
+                return Group.from_group_id(group).group_name
+        return None
+
     def shared_ciphers(self) -> list[tuple[str, str, int]] | None:
-        if self._conn is None:
+        if not self.server_side or self._conn is None:
             return None
 
-        cipher_suites = self._conn.get_peer_cipher_suites()
-        if cipher_suites is None:
+        peer_cipher_suites = self._conn.get_peer_cipher_suites()
+        if peer_cipher_suites is None:
             return None
 
-        ciphers: list[tuple[str, str, int]] = []
-        for cipher_suite in cipher_suites:
-            if cipher_suite in (
-                tls.CipherSuite.TLS_FALLBACK_SCSV,
-                tls.CipherSuite.TLS_EMPTY_RENEGOTIATION_INFO_SCSV,
-            ):
-                continue
-            try:
-                cipher = get_cipher_tuple(tls.CipherSuite(cipher_suite))
-            except ValueError:
-                continue
-            ciphers.append(cipher)
-
-        return ciphers
+        return [
+            get_cipher_tuple(tls.CipherSuite(c))
+            for c in peer_cipher_suites
+            if c in self._conn.configuration.cipher_suites
+        ]
 
     def selected_npn_protocol(self) -> str | None:
         if self._conn is not None:
@@ -407,6 +415,7 @@ class SSLConnection:
             )
             client_hello_callback = None
         else:
+            self._alpn_protocols = config_kwargs.pop("alpn_protocols")
             configuration = tls.TLSConfiguration(
                 is_server=True,
                 **config_kwargs,
@@ -422,45 +431,68 @@ class SSLConnection:
         self, info: tls.ClientHelloInfo, context: tls.HandshakeContext
     ) -> None:
         callback = self._context.sni_callback
-        if callback is None:
-            return
-
-        if self._owner is not None:
-            owner = self._owner()
-        else:
+        if callback is not None:
             owner = None
+            if self._owner is not None:
+                owner = self._owner()
+            if owner is None:
+                raise set_err(
+                    SSLError,
+                    "callback failed",
+                    library="SSL",
+                    reason="CALLBACK_FAILED",
+                    errno=1,
+                )
 
-        if owner is None:
-            raise set_err(
-                SSLError,
-                "callback failed",
-                library="SSL",
-                reason="CALLBACK_FAILED",
-                errno=1,
+            sni = (
+                info.server_name.decode("ascii")
+                if info.server_name is not None
+                else None
+            )
+            try:
+                desc = callback(owner, sni, self._context)
+            except BaseException as exc:
+                desc = tls.AlertDescription.HANDSHAKE_FAILURE
+                sys.unraisablehook(
+                    SimpleNamespace(
+                        exc_type=type(exc),
+                        exc_value=exc,
+                        exc_traceback=exc.__traceback__,
+                        err_msg=None,
+                        object=callback,
+                    )
+                )
+
+            if desc is not None and not isinstance(desc, int):
+                desc = tls.AlertDescription.INTERNAL_ERROR
+                sys.unraisablehook(
+                    SimpleNamespace(
+                        exc_type=TypeError,
+                        exc_value=TypeError(desc),
+                        exc_traceback=None,
+                        err_msg=None,
+                        object=callback,
+                    )
+                )
+
+            config = self._context._config_data()
+            context.alert_description = desc
+            context.credential = config.get("credential", None)
+            context.verify_mode = config.get(
+                "verify_mode", context.verify_mode
             )
 
-        sni = (
-            info.server_name.decode("ascii")
-            if info.server_name is not None
-            else None
-        )
-        try:
-            alert_description = callback(owner, sni, self._context)
-        except BaseException as exc:
-            raise set_err(
-                SSLError,
-                "callback failed",
-                library="SSL",
-                reason="CALLBACK_FAILED",
-                errno=1,
-            ) from exc
-
-        config = self._context._config_data()
-        context.alert_description = alert_description
-        context.credential = config.get("credential", None)
-        context.verify_mode = config.get("verify_mode", context.verify_mode)
+        # ssl did not send no application protocol alert
+        if self._alpn_protocols and info.alpn_protocols:
+            for protocol in self._alpn_protocols:
+                if protocol in info.alpn_protocols:
+                    context.alpn_protocol = protocol
+                    break
 
     def _perform_io_bio(self, func: Callable, *args: Any) -> Any:
+        if self._got_eof_error:
+            self._raise_eof()
+
         conn = cast(tls.TLSConnection, self._conn)
 
         incoming_data = self._incoming.read()
@@ -471,24 +503,14 @@ class SSLConnection:
             return func(*args)
         except tls.TLSWantReadError:
             if self._incoming.eof and not incoming_data:
-                raise set_err(
-                    SSLEOFError,
-                    "EOF occurred in violation of protocol",
-                    library="SSL",
-                    reason="UNEXPECTED_EOF_WHILE_READING",
-                    errno=SSLErrorNumber.SSL_ERROR_EOF,
-                ) from None
+                self._raise_eof()
             raise set_err(
                 SSLWantReadError,
                 "The operation did not complete (read)",
                 errno=SSLErrorNumber.SSL_ERROR_WANT_READ,
             ) from None
         except tls.TLSEOFError:
-            raise set_err(
-                SSLEOFError,
-                "connection closed",
-                errno=SSLErrorNumber.SSL_ERROR_EOF,
-            ) from None
+            self._raise_eof()
         except tls.TLSZeroReturnError:
             raise set_err(
                 SSLZeroReturnError,
@@ -508,6 +530,8 @@ class SSLConnection:
         """
         Drive a TLS operation safely in non-blocking mode.
         """
+        if self._got_eof_error:
+            self._raise_eof()
         if self._pending_write:
             self._write_sock()
 
@@ -521,11 +545,7 @@ class SSLConnection:
                 self._write_sock()
                 self._read_sock()
             except tls.TLSEOFError:
-                raise set_err(
-                    SSLEOFError,
-                    "connection closed",
-                    errno=SSLErrorNumber.SSL_ERROR_EOF,
-                ) from None
+                self._raise_eof()
             except tls.TLSZeroReturnError:
                 raise set_err(
                     SSLZeroReturnError,
@@ -562,12 +582,7 @@ class SSLConnection:
                 ) from None
 
             if sent == 0:
-                raise set_err(
-                    SSLEOFError,
-                    "connection closed",
-                    errno=SSLErrorNumber.SSL_ERROR_EOF,
-                )
-
+                self._raise_eof()
             del self._pending_write[:sent]
 
         # Drain new ciphertext from TLS BIO
@@ -589,12 +604,7 @@ class SSLConnection:
                     ) from None
 
                 if sent == 0:
-                    raise set_err(
-                        SSLEOFError,
-                        "connection closed",
-                        errno=SSLErrorNumber.SSL_ERROR_EOF,
-                    )
-
+                    self._raise_eof()
                 total_sent += sent
 
     def _read_sock(self) -> None:
@@ -611,12 +621,16 @@ class SSLConnection:
             ) from None
 
         if not data:
-            raise set_err(
-                SSLEOFError,
-                "EOF occurred in violation of protocol",
-                library="SSL",
-                reason="UNEXPECTED_EOF_WHILE_READING",
-                errno=SSLErrorNumber.SSL_ERROR_EOF,
-            )
+            self._raise_eof()
 
         cast(tls.TLSConnection, self._conn).bio_write(data)
+
+    def _raise_eof(self) -> NoReturn:
+        self._got_eof_error = True
+        raise set_err(
+            SSLEOFError,
+            "EOF occurred in violation of protocol",
+            library="SSL",
+            reason="UNEXPECTED_EOF_WHILE_READING",
+            errno=SSLErrorNumber.SSL_ERROR_EOF,
+        ) from None

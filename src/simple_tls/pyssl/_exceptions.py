@@ -30,8 +30,12 @@ class SSLSyscallError(SSLError, _ssl.SSLSyscallError):
 
 
 class SSLCertVerificationError(SSLError, _ssl.SSLCertVerificationError):
-    pass
+    verify_code: int
+    verify_message: str
 
 
 class SSLECHRejectedError(SSLError):
     retry_config: bytes = b""
+
+
+CertificateError = SSLCertVerificationError
