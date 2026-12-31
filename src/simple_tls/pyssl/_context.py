@@ -35,6 +35,7 @@ from ._constants import (
     TLSVersion,
     VerifyFlags,
     VerifyMode,
+    _SSLMethod,
 )
 from ._exceptions import SSLError
 from ._object import MemoryBIO, SSLObject
@@ -675,8 +676,8 @@ class SSLContext(_ssl.SSLContext):
         raise NotImplementedError
 
     @property
-    def protocol(self) -> _ssl._SSLMethod:  # type: ignore[override]
-        return _ssl._SSLMethod(self._protocol)
+    def protocol(self) -> _SSLMethod:  # type: ignore[override]
+        return _SSLMethod(self._protocol)
 
     @property  # type: ignore[override]
     def verify_flags(self) -> VerifyFlags:
