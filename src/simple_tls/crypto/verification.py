@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import enum
 import ipaddress
 import itertools
 import os
@@ -33,7 +34,6 @@ from typing import TypeAlias, cast
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature
-from cryptography.x509.oid import ExtensionOID
 
 StrOrBytesPath: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 MaybeExtensionCallback: TypeAlias = Callable[
@@ -128,134 +128,208 @@ class Store:
     ) -> None:
         self._trust_map = trust_map
 
-    @property
-    def trust_map(self) -> dict[x509.Name, frozenset[x509.Certificate]]:
-        return self._trust_map
+    def get(self, subject: x509.Name) -> frozenset[x509.Certificate]:
+        return self._trust_map.get(subject, frozenset())
 
 
-_MaybePresentDict: TypeAlias = dict[
-    x509.ObjectIdentifier, MaybeExtensionCallback | None
-]
-_RequirePresentDict: TypeAlias = dict[
-    x509.ObjectIdentifier, PresentExtensionCallback | None
-]
+class Criticality(enum.Enum):
+    CRITICAL = enum.auto()
+    AGNOSTIC = enum.auto()
+    NON_CRITICAL = enum.auto()
 
 
 class ExtensionPolicy:
-    def __init__(
-        self,
-        *,
-        _may_be_present: _MaybePresentDict | None = None,
-        _require_present: _RequirePresentDict | None = None,
-    ) -> None:
-        self._may_be_present = (
-            _may_be_present.copy() if _may_be_present else {}
-        )
-        self._require_present = (
-            _require_present.copy() if _require_present else {}
-        )
+    def __init__(self, *, _rules: _RulesByOIDType | None = None) -> None:
+        if _rules is None:
+            _rules = {}
+        self._rules: _RulesByOIDType = _rules
 
     @classmethod
     def defaults_ca(cls) -> ExtensionPolicy:
-        return ExtensionPolicy(
-            _may_be_present={
-                ExtensionOID.KEY_USAGE: verify_ca_key_usage,
-            }
+        return (
+            cls()
+            .may_be_present(
+                x509.OID_KEY_USAGE,
+                Criticality.AGNOSTIC,
+                validator=verify_ca_key_usage,
+            )
+            .require_present(
+                x509.OID_BASIC_CONSTRAINTS,
+                Criticality.CRITICAL,
+            )
+            .may_be_present(
+                x509.OID_NAME_CONSTRAINTS,
+                Criticality.CRITICAL,
+            )
+            .may_be_present(
+                x509.OID_SUBJECT_KEY_IDENTIFIER,
+                Criticality.NON_CRITICAL,
+            )
+            .may_be_present(
+                x509.OID_AUTHORITY_KEY_IDENTIFIER,
+                Criticality.NON_CRITICAL,
+            )
         )
 
     @classmethod
     def defaults_ee(cls) -> ExtensionPolicy:
-        return ExtensionPolicy()
+        return (
+            cls()
+            .may_be_present(
+                x509.OID_BASIC_CONSTRAINTS,
+                Criticality.AGNOSTIC,
+            )
+            .may_be_present(
+                x509.OID_SUBJECT_ALTERNATIVE_NAME,
+                Criticality.AGNOSTIC,
+            )
+            .may_be_present(
+                x509.OID_EXTENDED_KEY_USAGE,
+                Criticality.AGNOSTIC,
+            )
+            .may_be_present(
+                x509.OID_KEY_USAGE,
+                Criticality.AGNOSTIC,
+            )
+            .may_be_present(
+                x509.OID_AUTHORITY_KEY_IDENTIFIER,
+                Criticality.NON_CRITICAL,
+            )
+        )
+
+    def _clone(self, rules: _RulesByOIDType) -> ExtensionPolicy:
+        return ExtensionPolicy(_rules=(rules))
+
+    def _with_rule(
+        self,
+        extension_oid: x509.ObjectIdentifier,
+        *,
+        presence: _Presence,
+        criticality: Criticality | None,
+        validator: MaybeExtensionCallback | PresentExtensionCallback | None,
+    ) -> ExtensionPolicy:
+        if not isinstance(extension_oid, x509.ObjectIdentifier):
+            raise TypeError("extension_oid must be ObjectIdentifier object")
+        if criticality is not None:
+            if not isinstance(criticality, Criticality):
+                raise TypeError("criticality must be Criticality enum")
+        if validator is not None and not callable(validator):
+            raise TypeError("validator must be callable")
+
+        updated_rules = self._rules.copy()
+        updated_rules[extension_oid] = _ExtensionRule(
+            oid=extension_oid,
+            presence=presence,
+            criticality=criticality,
+            validator=validator,
+        )
+        return ExtensionPolicy(_rules=updated_rules)
 
     def may_be_present(
         self,
         extension_oid: x509.ObjectIdentifier,
+        criticality: Criticality,
         validator: MaybeExtensionCallback | None = None,
     ) -> ExtensionPolicy:
-        if not isinstance(extension_oid, x509.ObjectIdentifier):
-            raise TypeError("extension_oid must be ObjectIdentifier object")
-        if validator is not None and not callable(validator):
-            raise TypeError("validator must be callable")
-
-        may_be_present = self._may_be_present.copy()
-        may_be_present[extension_oid] = validator
-
-        require_present = self._require_present.copy()
-        require_present.pop(extension_oid, None)
-
-        return ExtensionPolicy(
-            _may_be_present=may_be_present,
-            _require_present=require_present,
+        return self._with_rule(
+            extension_oid,
+            presence=_Presence.MAY_BE_PRESENT,
+            criticality=criticality,
+            validator=validator,
         )
 
     def require_present(
         self,
         extension_oid: x509.ObjectIdentifier,
+        criticality: Criticality,
         validator: PresentExtensionCallback | None = None,
     ) -> ExtensionPolicy:
-        if not isinstance(extension_oid, x509.ObjectIdentifier):
-            raise TypeError("extension_oid must be ObjectIdentifier object")
-        if validator is not None and not callable(validator):
-            raise TypeError("validator must be callable")
-
-        require_present = self._require_present.copy()
-        require_present[extension_oid] = validator
-
-        may_be_present = self._may_be_present.copy()
-        may_be_present.pop(extension_oid, None)
-
-        return ExtensionPolicy(
-            _may_be_present=may_be_present,
-            _require_present=require_present,
+        return self._with_rule(
+            extension_oid,
+            presence=_Presence.REQUIRE_PRESENT,
+            criticality=criticality,
+            validator=validator,
         )
 
-    def verify(
-        self,
-        verifier: Verifier,
-        certificate: x509.Certificate,
+    def require_not_present(
+        self, extension_oid: x509.ObjectIdentifier
+    ) -> ExtensionPolicy:
+        return self._with_rule(
+            extension_oid,
+            presence=_Presence.REQUIRE_NOT_PRESENT,
+            criticality=None,
+            validator=None,
+        )
+
+    def permits(
+        self, verifier: Verifier, certificate: x509.Certificate
     ) -> None:
         exts = certificate.extensions
+        exts_by_oid = {ext.oid: ext for ext in exts}
 
-        for oid, valitator in self._require_present.items():
-            try:
-                r_ext = exts.get_extension_for_oid(oid)
-            except x509.ExtensionNotFound:
-                err_str = (
-                    f"Extension '{oid}' required not found in {certificate}"
+        for oid, rule in self._rules.items():
+            ext = cast(x509.Extension, exts_by_oid.get(oid))
+
+            if rule.presence is _Presence.REQUIRE_NOT_PRESENT:
+                if ext is not None:
+                    raise PolicyViolationError(
+                        certificate,
+                        f"extension '{oid}' must not be present in "
+                        f"{certificate}",
+                    )
+                continue
+
+            if ext is None:
+                if rule.presence is _Presence.REQUIRE_PRESENT:
+                    raise PolicyViolationError(
+                        certificate,
+                        f"extension '{oid}' required not found in "
+                        f"{certificate}",
+                    )
+                if rule.validator is not None:
+                    rule.validator(verifier, certificate, None)  # type: ignore
+                continue
+
+            criticality = cast(Criticality, rule.criticality)
+
+            if criticality is Criticality.CRITICAL and not ext.critical:
+                raise PolicyViolationError(
+                    certificate,
+                    f"extension '{oid.dotted_string}' must be critical",
                 )
-                raise PolicyViolationError(certificate, err_str) from None
+            if criticality is Criticality.NON_CRITICAL and ext.critical:
+                raise PolicyViolationError(
+                    certificate,
+                    f"extension '{oid.dotted_string}' must not be critical",
+                )
 
-            if valitator is not None:
-                valitator(verifier, certificate, r_ext)
+            if rule.validator is not None:
+                rule.validator(verifier, certificate, ext)
 
-        for oid, valitator in self._may_be_present.items():
-            try:
-                m_ext = exts.get_extension_for_oid(oid)
-            except x509.ExtensionNotFound:
-                m_ext = None
-
-            if valitator is not None:
-                valitator(verifier, certificate, m_ext)
-
-
-@dataclass
-class VerificationBudget:
-    signatures_remaining: int = 64
-    constraint_checks_remaining: int = 256
-
-    def consume_signature(self, certificate: x509.Certificate) -> None:
-        if self.signatures_remaining <= 0:
+        if any(e for e in exts if e.critical and e.oid not in self._rules):
             raise PolicyViolationError(
-                certificate, "signature verification budget exceeded"
+                certificate,
+                f"unsupported critical extension '{ext.oid}' in {certificate}",
             )
-        self.signatures_remaining -= 1
 
-    def consume_constraint(self, certificate: x509.Certificate) -> None:
-        if self.constraint_checks_remaining <= 0:
+    @staticmethod
+    def _check_criticality(
+        certificate: x509.Certificate,
+        ext: x509.Extension[x509.ExtensionType],
+        expected: Criticality | None,
+    ) -> None:
+        if expected is None:
+            return
+        if expected is Criticality.CRITICAL and not ext.critical:
             raise PolicyViolationError(
-                certificate, "name constraint budget exceeded"
+                certificate,
+                f"Extension '{ext.oid.dotted_string}' must be critical",
             )
-        self.constraint_checks_remaining -= 1
+        if expected is Criticality.NON_CRITICAL and ext.critical:
+            raise PolicyViolationError(
+                certificate,
+                f"Extension '{ext.oid.dotted_string}' must not be critical",
+            )
 
 
 @dataclass(frozen=True)
@@ -371,6 +445,26 @@ class NameChain:
         return name.value == constraint.value
 
 
+@dataclass
+class VerificationBudget:
+    signatures_remaining: int = 64
+    constraint_checks_remaining: int = 256
+
+    def consume_signature(self, certificate: x509.Certificate) -> None:
+        if self.signatures_remaining <= 0:
+            raise PolicyViolationError(
+                certificate, "signature verification budget exceeded"
+            )
+        self.signatures_remaining -= 1
+
+    def consume_constraint(self, certificate: x509.Certificate) -> None:
+        if self.constraint_checks_remaining <= 0:
+            raise PolicyViolationError(
+                certificate, "name constraint budget exceeded"
+            )
+        self.constraint_checks_remaining -= 1
+
+
 class Verifier:
     def __init__(
         self,
@@ -426,9 +520,8 @@ class Verifier:
         :raises VerificationError: on verification failure.
         """
 
-        self._ee_policy.verify(self, leaf)
+        self._ee_policy.permits(self, leaf)
 
-        roots = self.store.trust_map
         candidates: dict[x509.Name, list[x509.Certificate]] = defaultdict(list)
         for c in intermediates:
             candidates[c.subject].append(c)
@@ -439,7 +532,6 @@ class Verifier:
         chain = self._build_chain(
             certificate=leaf,
             current_depth=0,
-            roots=roots,
             candidates=candidates,
             budget=budget,
             name_chain=NameChain.for_leaf(leaf),
@@ -453,7 +545,6 @@ class Verifier:
         self,
         certificate: x509.Certificate,
         current_depth: int,
-        roots: dict[x509.Name, frozenset[x509.Certificate]],
         candidates: dict[x509.Name, list[x509.Certificate]],
         budget: VerificationBudget,
         name_chain: NameChain,
@@ -491,9 +582,12 @@ class Verifier:
         else:
             name_chain.evaluate_constraints(certificate, nc_ext, budget)
 
-        if any(certificate == r for r in roots.get(certificate.subject, ())):
-            if _is_self_issued(certificate) or self.allow_partial_chain:
-                return [certificate]
+        if any(
+            certificate == anchor
+            and (_is_self_issued(certificate) or self.allow_partial_chain)
+            for anchor in self.store.get(certificate.subject)
+        ):
+            return [certificate]
 
         if current_depth >= self.max_chain_depth:
             raise PolicyViolationError(
@@ -503,7 +597,7 @@ class Verifier:
         last_err: VerificationError | None = None
         possible_issuers = itertools.chain(
             candidates.get(certificate.issuer, ()),
-            roots.get(certificate.issuer, ()),
+            self.store.get(certificate.issuer),
         )
 
         for issuer in possible_issuers:
@@ -529,12 +623,11 @@ class Verifier:
 
             try:
                 self._verify_issuer(issuer, certificate, current_depth)
-                self._ca_policy.verify(self, issuer)
+                self._ca_policy.permits(self, issuer)
 
                 chain = self._build_chain(
                     certificate=issuer,
                     current_depth=current_depth + 1,
-                    roots=roots,
                     candidates=candidates,
                     budget=budget,
                     name_chain=name_chain.push_issuer(issuer),
@@ -605,6 +698,23 @@ def verify_ca_key_usage(
 
 
 # Internals
+
+
+class _Presence(enum.Enum):
+    MAY_BE_PRESENT = enum.auto()
+    REQUIRE_PRESENT = enum.auto()
+    REQUIRE_NOT_PRESENT = enum.auto()
+
+
+@dataclass(frozen=True)
+class _ExtensionRule:
+    oid: x509.ObjectIdentifier
+    presence: _Presence
+    criticality: Criticality | None = None
+    validator: MaybeExtensionCallback | PresentExtensionCallback | None = None
+
+
+_RulesByOIDType = dict[x509.ObjectIdentifier, _ExtensionRule]
 
 
 def _fmt_general_name(name: x509.GeneralName) -> str:

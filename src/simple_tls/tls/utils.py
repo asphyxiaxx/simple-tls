@@ -441,7 +441,11 @@ class SANValidator(Validator):
 class EKUValidator(Validator):
     oid = ExtensionOID.EXTENDED_KEY_USAGE
 
-    def __init__(self, purpose: x509.ObjectIdentifier) -> None:
+    def __init__(self, is_server: bool) -> None:
+        if is_server:
+            purpose = x509.OID_CLIENT_AUTH
+        else:
+            purpose = x509.OID_SERVER_AUTH
         self._purpose = purpose
 
     def __call__(

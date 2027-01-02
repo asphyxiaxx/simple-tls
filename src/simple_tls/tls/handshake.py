@@ -34,6 +34,7 @@ from simple_tls.crypto.utils import bytes_to_int, int_to_bytes
 from simple_tls.crypto.verification import (
     CertificateExpired,
     CertificateNotYetValid,
+    Criticality,
     ExtensionPolicy,
     UntrustedRoot,
     VerificationError,
@@ -955,17 +956,20 @@ class TLSHandshake:
         ee_policy = ExtensionPolicy.defaults_ee()
         ca_policy = ExtensionPolicy.defaults_ca()
 
-        if self.is_server:
-            purpose = x509.OID_CLIENT_AUTH
-        else:
-            purpose = x509.OID_SERVER_AUTH
+        if not self.is_server and configuration.check_server_name and hostname:
+            san = SANValidator(hostname)
+            ee_policy = ee_policy.require_present(
+                extension_oid=san.oid,
+                criticality=Criticality.AGNOSTIC,
+                validator=san,
+            )
 
-            if configuration.check_server_name and hostname:
-                san = SANValidator(hostname)
-                ee_policy = ee_policy.require_present(san.oid, san)
-
-        eku = EKUValidator(purpose)
-        ee_policy = ee_policy.require_present(eku.oid, eku)
+        eku = EKUValidator(self.is_server)
+        ee_policy = ee_policy.require_present(
+            extension_oid=eku.oid,
+            criticality=Criticality.AGNOSTIC,
+            validator=eku,
+        )
 
         verifier = Verifier(
             store=configuration.castore,
