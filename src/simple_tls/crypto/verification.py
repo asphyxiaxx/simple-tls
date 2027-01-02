@@ -312,25 +312,6 @@ class ExtensionPolicy:
                 f"unsupported critical extension '{ext.oid}' in {certificate}",
             )
 
-    @staticmethod
-    def _check_criticality(
-        certificate: x509.Certificate,
-        ext: x509.Extension[x509.ExtensionType],
-        expected: Criticality | None,
-    ) -> None:
-        if expected is None:
-            return
-        if expected is Criticality.CRITICAL and not ext.critical:
-            raise PolicyViolationError(
-                certificate,
-                f"Extension '{ext.oid.dotted_string}' must be critical",
-            )
-        if expected is Criticality.NON_CRITICAL and ext.critical:
-            raise PolicyViolationError(
-                certificate,
-                f"Extension '{ext.oid.dotted_string}' must not be critical",
-            )
-
 
 @dataclass(frozen=True)
 class NameChain:
