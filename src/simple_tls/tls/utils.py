@@ -452,8 +452,11 @@ class EKUValidator(Validator):
         self,
         verifier: Verifier,
         ee: x509.Certificate,
-        extension: x509.Extension[x509.ExtendedKeyUsage],
+        extension: x509.Extension[x509.ExtendedKeyUsage] | None,
     ) -> None:
+        if extension is None:
+            return
+
         purpose = self._purpose
         eku = extension.value
 

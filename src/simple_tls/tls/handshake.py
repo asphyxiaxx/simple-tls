@@ -965,7 +965,7 @@ class TLSHandshake:
             )
 
         eku = EKUValidator(self.is_server)
-        ee_policy = ee_policy.require_present(
+        ee_policy = ee_policy.may_be_present(
             extension_oid=eku.oid,
             criticality=Criticality.AGNOSTIC,
             validator=eku,
